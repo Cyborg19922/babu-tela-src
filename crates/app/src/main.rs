@@ -222,7 +222,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BG0.to_normalized_gamma_f32()
+        theme::BG0().to_normalized_gamma_f32()
     }
 
     /// The clipboard's keys become egui's clipboard events here, a paste
