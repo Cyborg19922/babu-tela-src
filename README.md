@@ -123,7 +123,7 @@ Para validar um servidor publicado, `cargo xtask testar` executa também a suít
 
 ## Créditos
 
-- Dados de emoji do Unicode e nomes em português do CLDR, © Unicode, Inc., sob a Licença Unicode v3. O cliente consulta a cópia do servidor e tem os endereços oficiais como alternativa. A licença integra a tela **Configurações → Licenças**. [Licença incluída](crates/app/assets/UNICODE-LICENSE.txt) · [Origens dos dados](crates/buildinfo/src/lib.rs)
+- Dados de emoji do Unicode e nomes em português do CLDR, © Unicode, Inc., sob a Licença Unicode v3. O cliente consulta a cópia do servidor e tem os endereços oficiais como alternativa. A licença integra a tela **Configurações → Sistema → Licenças**. [Licença incluída](crates/app/assets/UNICODE-LICENSE.txt) · [Origens dos dados](crates/buildinfo/src/lib.rs)
 - Fonte Noto Color Emoji, © 2022 Google Inc., sob SIL Open Font License 1.1. As bandeiras usam a fonte Twemoji Country Flags de talkjs (MIT) e desenhos Twemoji, © X Corp. e colaboradores (CC BY 4.0). [Licença da fonte Noto](crates/app/assets/fonts/NotoColorEmoji-OFL.txt) · [Twemoji Country Flags](https://github.com/talkjs/country-flag-emoji-polyfill) · [Twemoji](https://github.com/twitter/twemoji)
 - Supressão de ruído com o modelo DPDFNet da Ceva, sob Apache 2.0, executado com tract. [Origem e mudanças no modelo](crates/denoise/model/NOTICE) · [Licença do modelo](crates/denoise/model/LICENSE) · [tract](https://github.com/sonos/tract)
 - Slides de PowerPoint renderizados pelo BetterOffice (Apache 2.0) com tiny-skia e rustybuzz. O leitor de PDF é o do Windows. [BetterOffice](https://github.com/openooxml/betteroffice) · [tiny-skia](https://github.com/linebender/tiny-skia) · [rustybuzz](https://github.com/harfbuzz/rustybuzz)

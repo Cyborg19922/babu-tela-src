@@ -6,12 +6,14 @@ O Babu Tela cifra o conteúdo das mensagens e anexos antes do envio. Os computad
 
 | Destino | Dados que recebe |
 | --- | --- |
-| Worker e Durable Object | Conta e ID do Google, e-mail, nome, foto, status, amizades, bloqueios, servidores, canais, cargos e membros. Para encaminhar mensagens, o servidor conhece remetente, conversa, horário, tamanhos aproximados e contagens de anexos e reações. Também recebe eventos de presença, participação nas chamadas, pedidos de arquivos diretos, favoritos do GIPHY e, quando ativado, o indicador de digitação. |
+| Worker e Durable Object | Conta e ID do Google, e-mail, nome, foto, status, amizades, bloqueios, servidores com a cor e os apelidos dos membros, canais, cargos e membros. Para encaminhar mensagens, o servidor conhece remetente, conversa, horário, tamanhos aproximados e contagens de anexos e reações. Também recebe eventos de presença, participação nas chamadas, pedidos de arquivos diretos, favoritos do GIPHY e, quando ativado, o indicador de digitação. |
 | R2 | Bytes cifrados dos anexos de mensagens, com tamanho preenchido e nome genérico. Outros objetos, como avatares, imagens de servidores, listas de emoji e instaladores, são distribuídos para exibição ou download. |
 | Participantes de uma conversa ou chamada | Conteúdo destinado a eles, incluindo os arquivos que podem baixar. Na música, os participantes recebem o link, o título, a fila e o áudio compartilhado pelo DJ. Numa conexão WebRTC direta, cada ponta também pode conhecer o IP da outra. |
 | Moderação | Quem denunciou, qual mensagem e o motivo escrito da denúncia. A leitura do conteúdo cifrado depende das chaves de quem já podia ler o canal. |
 | Cloudflare e relé TURN | Dados de conexão, como endereço IP, duração e volume de tráfego. A mídia e os dados WebRTC continuam cifrados durante o encaminhamento pelo relé. O Worker é publicado com os registros de requisições desativados pelo xtask. |
 | Serviços externos | Google recebe o login. GIPHY recebe consultas, imagens solicitadas e eventos de interação associados a um identificador derivado da conta. Ao usar música, GitHub fornece as ferramentas, e os provedores de mídia recebem as requisições feitas pelo PC que adiciona a faixa. |
+
+Algumas escolhas ficam só no PC e não vão ao servidor: os servidores e canais silenciados, o que cada servidor avisa, os canais ocultos, o tema, os sons desligados e o volume de cada pessoa na chamada. [Preferências](../crates/app/src/prefs.rs)
 
 ## Aprovar outro computador
 
@@ -40,7 +42,7 @@ Se todos os PCs de uma conta ficarem fechados por mais de uma semana, podem falt
 
 ## IP, Tor e serviços externos
 
-Em **Configurações → Privacidade**, **Esconder meu IP** faz as novas conexões de chamada e transferência direta passarem pelo TURN. Os outros participantes veem o endereço do relé. Para deixar de enviar eventos de digitação, desligue **Mostrar quando estou digitando**.
+Em **Configurações → Dados e privacidade**, **Esconder meu IP** faz as novas conexões de chamada e transferência direta passarem pelo TURN. Os outros participantes veem o endereço do relé. Para deixar de enviar eventos de digitação, desligue **Mostrar quando estou digitando**.
 
 **Conectar pelo Tor** reinicia o app e usa o Arti integrado. A API, o gateway WebSocket, o GIPHY e os downloads que usam o cliente HTTP do app passam pelo Tor. Chamadas e arquivos diretos usam TURN por TCP ou TLS através do Tor. A primeira conexão pode demorar. Se a conexão falhar, o app oferece a opção de abrir sem o Tor. O servidor continua identificando a conta autenticada. [Rede do aplicativo](../crates/app/src/net.rs) · [Tor](../crates/app/src/tor.rs)
 

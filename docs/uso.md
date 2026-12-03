@@ -2,7 +2,7 @@
 
 ## Entrar e retomar uma conversa
 
-Escolha **Continuar com o Google**. O aplicativo abre o navegador padrão e recebe o retorno do login numa porta de uso temporário em `127.0.0.1`. O cliente usa PKCE, e o Worker troca o código de uso único pela identificação da conta. O Babu Tela identifica a pessoa pelo ID do Google, mesmo que o e-mail mude. O e-mail aparece para a própria pessoa em **Configurações → Conta**.
+Escolha **Continuar com o Google**. O aplicativo abre o navegador padrão e recebe o retorno do login numa porta de uso temporário em `127.0.0.1`. O cliente usa PKCE, e o Worker troca o código de uso único pela identificação da conta. O Babu Tela identifica a pessoa pelo ID do Google, mesmo que o e-mail mude. O e-mail aparece para a própria pessoa em **Configurações → Conta**, escondido até ela clicar em **Mostrar**.
 
 Na primeira entrada em outro PC, aprove o dispositivo em um computador que já tem as chaves da conta. Sem essa aprovação, as mensagens anteriores aparecem trancadas. [Como aprovar um PC e conferir identidades](privacidade.md#aprovar-outro-computador)
 
@@ -15,6 +15,28 @@ Use uma conversa direta para falar com uma pessoa ou um canal de texto para fala
 O seletor de emoji pesquisa nomes e palavras-chave em português, inclusive sem acentos. Use o botão da mão para escolher um tom de pele. Em emoji com duas pessoas, o botão direito permite combinar os dois tons. Os emoji recentes ficam disponíveis no início do seletor. As listas vêm do Unicode e do CLDR por meio do servidor configurado. O app usa as fontes do Windows, as fontes incluídas para bandeiras e o Noto Color Emoji para completar a cobertura.
 
 No seletor de figurinhas, escolha **Em alta**, pesquise ou abra **Favoritas**. A estrela salva uma favorita para a conta e um clique na imagem envia uma mensagem de figurinha. Os resultados e as animações vêm do GIPHY, que recebe as consultas e eventos de visualização, clique e envio. O conteúdo da mensagem com o ID da figurinha segue cifrado como o restante da conversa. [Detalhes sobre os dados compartilhados](privacidade.md#quem-recebe-quais-dados)
+
+## Configurações
+
+A engrenagem ao lado do seu nome, embaixo da lista de canais, abre **Configurações**. O menu à esquerda tem uma busca e as seções **Conta**, **Dados e privacidade**, **Notificações**, **Voz e vídeo**, **Aparência**, **Idioma** e **Sistema**. A seção aberta lista as suas partes logo abaixo dela, e um clique numa parte rola a página até lá. **Sair da conta** fica no fim do menu, e Esc ou o X fecham a página.
+
+- **Conta.** Nome de exibição, foto, status e **Excluir conta**.
+- **Notificações.** As notificações do Windows e os sons do app. Cada som pode ser desligado e ouvido no ▶.
+- **Aparência.** A cor do fundo e a cor de destaque, das prontas ou uma personalizada. O app escurece um fundo claro demais para o texto continuar legível, e a prévia mostra uma mensagem nas cores escolhidas.
+- **Sistema.** Abrir com o Windows, iniciar minimizado, minimizar para a bandeja, a versão com **Procurar atualizações** e as **Licenças**.
+
+[Configurações](../crates/app/src/ui/settings.rs) · [Tema](../crates/app/src/theme.rs)
+
+## Servidores, apelidos e notificações
+
+O nome do servidor, no topo da lista de canais, abre o menu do servidor. Quem tem permissão vê **Convidar para o servidor**, **Config. do servidor**, **Criar canal** e **Criar categoria**. Todos veem **Config. de notificação**, **Editar perfil no servidor** e **Ocultar canais silenciados**, e quem não é o dono vê **Sair do servidor**.
+
+- **Config. do servidor** ocupa a janela, com as seções à esquerda: **Visão geral** (nome, ícone e cor da faixa), **Membros** (busca, cargos, mensagem, expulsar e banir), **Cargos**, **Convites**, **Acesso** (entrada aberta ou com pedido, e os pedidos de entrada), **Banimentos** e **Denúncias**. Cada pessoa vê só as seções que as suas permissões alcançam. O dono exclui o servidor no fim do menu.
+- **Editar perfil no servidor** dá a você um apelido que só vale naquele servidor. Ele aparece nas mensagens, na lista de membros, na lista da chamada e nos quadros da chamada. O servidor aceita uma troca de apelido por minuto para cada pessoa em cada servidor. **Voltar ao meu nome** tira o apelido.
+- **Config. de notificação** escolhe o que o servidor avisa com som e notificação: **Todas as mensagens**, **Só @menções** (o padrão) ou **Nada**. Ali também dá para silenciar o servidor inteiro ou canais dele. Um servidor ou canal silenciado não mostra a marca de não lidas, mas as menções continuam contando.
+- O botão direito num canal oferece **Marcar como lida**, **Silenciar canal** e, para quem gerencia canais, **Editar canal**. Na barra de servidores, o botão direito oferece **Marcar como lida**, **Silenciar servidor** e **Config. de notificação**.
+
+Os silenciamentos, os níveis de notificação e os canais ocultos ficam só neste PC. O apelido e a cor do servidor ficam no servidor, como o nome de exibição. [Menus](../crates/app/src/ui/modals.rs) · [Configurações do servidor](../crates/app/src/ui/server_settings.rs) · [Rotas do servidor](../crates/worker/src/routes.rs)
 
 ## Enviar e baixar arquivos
 
@@ -39,9 +61,9 @@ Os anexos de áudio tocam na conversa enquanto chegam e são decifrados em memó
 
 ## Chamar, compartilhar e apresentar
 
-Em **Configurações → Voz e vídeo**, escolha o microfone, a saída de áudio e a supressão de ruído. A opção **IA** usa o DPDFNet no próprio PC. A voz também passa por cancelamento de eco e ganho automático. Na chamada, o menu do botão direito sobre uma pessoa permite ajustar o volume de sua voz e o som de sua transmissão separadamente.
+Em **Configurações → Voz e vídeo**, escolha o microfone, a saída de áudio e a supressão de ruído, e em **Transmissão**, a qualidade e se o áudio do PC vai junto. A opção **IA** usa o DPDFNet no próprio PC. A voz também passa por cancelamento de eco e ganho automático. Na chamada, o botão direito sobre uma pessoa abre o menu dela. **Mensagem** abre a conversa direta com ela, e os controles abaixo ajustam neste PC o volume da voz e, separadamente, o som da transmissão.
 
-- **Tela ou janela.** Abra **Compartilhar**, escolha a origem e a qualidade. **Compartilhar o áudio** vem marcado. Para uma tela inteira, ele captura o som do PC, excluindo o Babu Tela para evitar eco. Para uma janela, captura o áudio do programa e de seus processos filhos quando o Windows permite. Se minimizar a janela compartilhada, quem assiste fica com a última imagem capturada até você restaurá-la. Conteúdo protegido pelo Windows pode aparecer preto.
+- **Tela ou janela.** Abra **Compartilhar**, escolha a origem e a qualidade. **Compartilhar o áudio** vem marcado. Para uma tela inteira, ele captura o som do PC, excluindo o Babu Tela para evitar eco. Para uma janela, captura o áudio do programa e de seus processos filhos quando o Windows permite. Se minimizar a janela compartilhada, quem assiste fica com a última imagem capturada até você restaurá-la. Conteúdo protegido pelo Windows pode aparecer preto. Para poupar a placa de vídeo e o processador, quem compartilha não vê a própria tela. **Assistir transmissão**, no seu quadro, mostra a prévia, e **Parar de assistir**, sobre ela, esconde de novo. A escolha vale para os próximos compartilhamentos até você fechar o app. Na tela de outra pessoa, **Parar de assistir** faz a imagem e o som dela pararem de chegar.
 - **Apresentação.** Selecione um arquivo PowerPoint (`.pptx` ou `.ppsx`) ou PDF. O app do apresentador renderiza cada slide e distribui as imagens pelo canal de dados da chamada. O público pode ampliar um slide, navegar por conta própria e usar **Voltar ao apresentador**. As notas e a prévia do próximo slide ficam com o apresentador. No PowerPoint, as entradas por clique aparecem em etapas, sem reproduzir o movimento dos efeitos. Um PDF tem uma imagem por página.
 - **Anotação.** Abra **Anotar** na tela ampliada ou no slide para desenhar sobre a imagem. Quem compartilha escolhe em **Quem pode anotar** se todos participam e pode limpar as marcas. Cada pessoa também pode limpar as próprias anotações.
 
@@ -73,4 +95,4 @@ As ferramentas ficam em `%USERPROFILE%\.babutela\yt-dlp`. O app confere o SHA-25
 | `%LOCALAPPDATA%\Prosa\updates` | Instalador preparado para atualização e seu estado de verificação. |
 | `%TEMP%\babutela-arquivos` e `%TEMP%\babutela-midia` | Cópias decifradas de anexos abertos em outros programas e de vídeos em reprodução, respectivamente. |
 
-O endereço do servidor vem do build (`BABUTELA_SERVER_URL`). Quem usa uma instância própria pode definir `serverUrlOverride` em `settings.json`. As preferências incluem idioma, qualidade do vídeo, dispositivos de áudio, volume local da música, ajustes por participante, pasta de download e opções de privacidade. [Configurações](../crates/app/src/shell.rs) · [Preferências](../crates/app/src/prefs.rs)
+O endereço do servidor vem do build (`BABUTELA_SERVER_URL`). Quem usa uma instância própria pode definir `serverUrlOverride` em `settings.json`. As preferências incluem idioma, tema, sons desligados, qualidade do vídeo, dispositivos de áudio, volume local da música, ajustes por participante, servidores e canais silenciados, o que cada servidor avisa, pasta de download e opções de privacidade. [Configurações](../crates/app/src/shell.rs) · [Preferências](../crates/app/src/prefs.rs)

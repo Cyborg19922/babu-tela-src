@@ -27,9 +27,16 @@ $env:BABUTELA_RUIDO_AVAL = 'C:\dados\fala'
 cargo test -p babutela real_noisy_speech -- --ignored --nocapture
 ```
 
+Os sons do app são sintetizados no código. Para ouvi-los fora do app, `export_cues` grava cada um como WAV na pasta indicada. [Sons](../crates/app/src/sounds.rs)
+
+```powershell
+$env:SONS_DIR = 'C:\dados\sons'
+cargo test -p babutela export_cues -- --ignored
+```
+
 ## Ponta a ponta
 
-`cargo xtask testar` executa os testes dos dois workspaces e depois exercita a API e o WebSocket de um Worker publicado. Cada rodada usa um Durable Object de teste separado, identificado por um nome novo e pelo segredo `TEST_HUB`. A suíte cobre autenticação, permissões, criptografia, amizades, denúncias, sinalização de chamadas e arquivos diretos. Com R2 ativo, cobre também multipartes, cancelamento e leitura por intervalo. [Implementação dos testes de ponta a ponta](../crates/xtask/src/e2e.rs)
+`cargo xtask testar` executa os testes dos dois workspaces e depois exercita a API e o WebSocket de um Worker publicado. Cada rodada usa um Durable Object de teste separado, identificado por um nome novo e pelo segredo `TEST_HUB`. A suíte cobre autenticação, permissões, criptografia, amizades, denúncias, apelidos, a cor do servidor, sinalização de chamadas e arquivos diretos. Com R2 ativo, cobre também multipartes, cancelamento e leitura por intervalo. [Implementação dos testes de ponta a ponta](../crates/xtask/src/e2e.rs)
 
 Com `build/cloudflare.json` configurado para o Worker, use um dos comandos abaixo. Para `testar`, também é possível fornecer o segredo em `BABUTELA_TEST_HUB` e o endereço em `BABUTELA_URL` ou como argumento HTTP(S). Os testes `chamada`, `direto` e `medir` leem `endereco` e `segredos.TEST_HUB` do arquivo de configuração.
 
@@ -105,11 +112,13 @@ Para testar uma conversa, use a sessão de teste em `PROSA_SMOKE_TOKEN` e indiqu
 | Área | Exemplos de passos |
 | --- | --- |
 | Interface | `hover:engrenagem:geral`, `click:400:300`, `keys:texto`, `enter`, `open:licencas`, `abrir-link:https://exemplo.com` |
+| Configurações | `open:settings`, `aba-config:aparencia`, `tema:#0a1a36:-`, `idioma:en`, `scroll-modal:600` |
+| Servidor | `pop:server-menu`, `config-servidor:membros`, `menu-canal:geral`, `menu-trilho`, `silenciar-canal:geral`, `open:notificacoes`, `open:apelido`, `apelido:Babu` |
 | Emoji | `pop:emoji`, `wait-emoji:30`, `emoji-search:coração`, `emoji-tone:2`, `pop:react` |
-| Chamada e slides | `tela-cheia:on`, `apresentar:C:\dados\aula.pdf`, `slide:2`, `tecla:PageDown`, `apresentar:fim` |
+| Chamada e slides | `tela-cheia:on`, `rclick:quadro:beto`, `assistir:ana`, `parar-de-assistir:ana`, `apresentar:C:\dados\aula.pdf`, `slide:2`, `tecla:PageDown`, `apresentar:fim` |
 | Anotações | `anotar:ana`, `ferramenta:rect`, `cor:3`, `arrastar:anotacao`, `desfazer`, `limpar:meus` |
 | Arquivos diretos | `direto:on`, `wait-direto-msg:60`, `baixar:C:\dados`, `pausar-direto`, `continuar-direto`, `wait-direto:60`, `cair` |
 | Colar e copiar | `sem-foco`, `atalho:ctrl+v`, `atalho:ctrl+shift+v`, `wait-colado:30`, `remover-anexo:0`, `copiar-imagem:0`, `wait-copiado:30`, `rclick:imagem:foto.png` |
 | Música | `open:music`, `musica:<link>`, `wait-musica:60`, `volume-todos:65`, `volume-meu:120` |
 
-O relatório inclui o resultado das ações, campos de interface, transferências em `direct` e a fila, os volumes e o nível de áudio em `music`. Para serviços de teste, `BABUTELA_EMOJI_URL`, `BABUTELA_GIPHY_URL` e `BABUTELA_GOOGLE_AUTH_URL` substituem os respectivos endereços. O teste de atualização do instalador utiliza `BABUTELA_SETUP_TEST` para isolar arquivos e registro do Windows. A lista implementada de ações e de campos está no cliente. [Modo de teste](../crates/app/src/smoke.rs) · [Convenções do instalador](../crates/buildinfo/src/lib.rs)
+O relatório inclui o resultado das ações, campos de interface, transferências em `direct` e a fila, os volumes e o nível de áudio em `music`. Em `assistir` e `parar-de-assistir`, o próprio nome decide se o quadro de quem compartilha mostra a prévia, que o relatório traz em `watchingOwn`. Com `BABUTELA_TESTE_SAIDA=mudo`, a cópia não toca som nenhum, nem o da chamada. Isso serve para cópias no mesmo PC que compartilham a tela com o áudio, para o som não voltar pela captura. Para serviços de teste, `BABUTELA_EMOJI_URL`, `BABUTELA_GIPHY_URL` e `BABUTELA_GOOGLE_AUTH_URL` substituem os respectivos endereços. O teste de atualização do instalador utiliza `BABUTELA_SETUP_TEST` para isolar arquivos e registro do Windows. A lista implementada de ações e de campos está no cliente. [Modo de teste](../crates/app/src/smoke.rs) · [Convenções do instalador](../crates/buildinfo/src/lib.rs)
