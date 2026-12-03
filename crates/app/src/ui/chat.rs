@@ -598,11 +598,11 @@ fn composer(
                     })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.add(Icon::Clip.image(icons::SMALL, MUTED));
+                            ui.add(Icon::Clip.image(icons::SMALL, MUTED()));
                             ui.label(
                                 egui::RichText::new(t!("chat.pasting"))
                                     .size(12.0)
-                                    .color(MUTED),
+                                    .color(MUTED()),
                             );
                         });
                     });
@@ -2064,7 +2064,7 @@ fn attachment(ui: &mut Ui, core: &Core, mid: i64, index: usize, a: &Attachment, 
             if hovered {
                 let left = corner.translate(vec2(-(SIDE + 6.0), 0.0));
                 ui.painter()
-                    .circle_filled(left.center(), SIDE / 2.0, BG0.gamma_multiply(0.9));
+                    .circle_filled(left.center(), SIDE / 2.0, BG0().gamma_multiply(0.9));
                 let mut over = ui.new_child(egui::UiBuilder::new().max_rect(left));
                 copy_button(&mut over, core, a, SIDE, acts);
             }
