@@ -127,7 +127,7 @@
   "server.invites_private": "O servidor é privado: quem usar o convite pede para entrar, e alguém daqui aceita.",
   "server.invites_public": "O servidor é aberto: quem usar o convite entra direto.",
   "server.create_invite": "Criar convite",
-  "server.profile_hint": "Como você aparece em {server}. O apelido só vale aqui; nos outros servidores continua o seu nome.",
+  "server.profile_hint": "Como você aparece em {server}. O apelido só vale aqui; nos outros servidores continua o seu nome. Dá para trocá-lo uma vez por minuto.",
   "server.nick": "Apelido",
   "server.save_nick": "Salvar apelido",
   "server.reset_nick": "Voltar ao meu nome",

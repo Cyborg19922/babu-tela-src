@@ -655,10 +655,8 @@ fn update_server(st: &mut State, q: &mut Req) -> ApiResult {
             )?;
         }
         if let Some(c) = &color {
-            st.db.run(
-                "UPDATE servers SET color = ? WHERE id = ?",
-                params![c, sid],
-            )?;
+            st.db
+                .run("UPDATE servers SET color = ? WHERE id = ?", params![c, sid])?;
         }
         if let Some(on) = private {
             st.db.run(
@@ -735,18 +733,42 @@ fn leave_server(st: &mut State, q: &mut Req) -> ApiResult {
 /// What I am called in this server; an empty one goes back to my name.
 fn set_nick(st: &mut State, q: &mut Req) -> ApiResult {
     let srv = st.server_for(q.uid, q.param("sid")?)?;
+    let sid = srv.int("id");
     let nick = str(q.get("nick")).trim().to_owned();
     let nick = if nick.is_empty() {
         Value::Null
     } else {
         Value::String(text(q.get("nick"), DISPLAY_LEN, "O apelido")?)
     };
+    let now = st
+        .db
+        .get(
+            "SELECT nick FROM members WHERE server_id = ? AND user_id = ?",
+            params![sid, q.uid],
+        )?
+        .map_or(Value::Null, |m| m.val("nick"));
+    // The same as it is: nothing to tell anyone, and no change counted.
+    if now == nick {
+        return ok();
+    }
+    // Every change goes to everyone in the server that is online, the
+    // whole server with it (sync_server): once a minute, in each server.
+    st.limit_msg(&nick_limit_key(q.uid, sid), 1, MINUTE, NICK_TOO_SOON)?;
     st.db.run(
         "UPDATE members SET nick = ? WHERE server_id = ? AND user_id = ?",
-        params![nick, srv.int("id"), q.uid],
+        params![nick, sid, q.uid],
     )?;
-    st.sync_server(srv.int("id"))?;
+    st.sync_server(sid)?;
     ok()
+}
+
+/// What a nickname changed again too soon hears.
+const NICK_TOO_SOON: &str =
+    "Dá para trocar o apelido deste servidor uma vez por minuto. Espere um pouco e tente de novo.";
+
+/// The count of `uid`'s nickname changes in server `sid`.
+fn nick_limit_key(uid: i64, sid: i64) -> String {
+    format!("nick:{uid}:{sid}")
 }
 
 // ---------------------------------------------------------------- channels

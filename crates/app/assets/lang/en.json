@@ -127,7 +127,7 @@
   "server.invites_private": "The server is private: whoever uses the invite asks to join, and someone here accepts.",
   "server.invites_public": "The server is open: whoever uses the invite joins right away.",
   "server.create_invite": "Create invite",
-  "server.profile_hint": "How you appear in {server}. The nickname only applies here; other servers keep your name.",
+  "server.profile_hint": "How you appear in {server}. The nickname only applies here; other servers keep your name. You can change it once a minute.",
   "server.nick": "Nickname",
   "server.save_nick": "Save nickname",
   "server.reset_nick": "Back to my name",

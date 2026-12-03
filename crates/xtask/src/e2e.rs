@@ -1426,6 +1426,69 @@ impl T {
             .ok("limpar override")?;
         step("permissões por canal escondem o canal");
 
+        // A nickname: mine, in this server only, changed once a minute
+        // (each change goes to everyone there).
+        let nick = format!("/servers/{sid}/nick");
+        self.put_json(&beto, &nick, json!({ "nick": "Betão" }))
+            .await?
+            .ok("apelido")?;
+        b.next("SERVER_UPDATE", |d| {
+            d["members"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|m| m["id"] == b_id && m["nick"] == "Betão"))
+        })
+        .await?;
+        // The same one again is no change, and counts as none.
+        self.put_json(&beto, &nick, json!({ "nick": "  Betão " }))
+            .await?
+            .ok("o mesmo apelido de novo")?;
+        same!(
+            self.put_json(&beto, &nick, json!({ "nick": "Beto B." }))
+                .await?
+                .status,
+            429,
+            "outro apelido antes de um minuto"
+        );
+        same!(
+            self.put_json(&beto, &nick, json!({ "nick": "x".repeat(65) }))
+                .await?
+                .status,
+            400,
+            "apelido longo demais"
+        );
+        same!(
+            self.put_json(&beto, "/servers/999999999/nick", json!({ "nick": "x" }))
+                .await?
+                .status,
+            404,
+            "apelido num servidor de que não é membro"
+        );
+        step("apelido: só o meu, só neste servidor, uma vez por minuto");
+
+        let server = format!("/servers/{sid}");
+        same!(
+            self.patch(&beto, &server, json!({ "color": "#1aa3ff" }))
+                .await?
+                .status,
+            403,
+            "cor do servidor sem permissão"
+        );
+        same!(
+            self.patch(&ana, &server, json!({ "color": "azul" }))
+                .await?
+                .status,
+            400,
+            "cor inválida"
+        );
+        self.patch(&ana, &server, json!({ "color": "#1AA3FF" }))
+            .await?
+            .ok("cor do servidor")?;
+        b.next("SERVER_UPDATE", |d| {
+            d["id"] == sid && d["color"] == "#1aa3ff"
+        })
+        .await?;
+        step("cor do servidor: só de quem gerencia, e só #rrggbb");
+
         let target = self
             .post(&ana, &messages, json!({ "e2e": envelope("denunciavel") }))
             .await?
