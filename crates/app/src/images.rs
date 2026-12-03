@@ -36,6 +36,12 @@ const UNUSED_FOR: Duration = Duration::from_secs(5 * 60);
 /// How often the unused ones are looked for.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
+/// Pictures kept as textures at most. Each texture takes one of the places
+/// the renderer has for them, which cannot grow (main.rs `VIEWS`); past
+/// this (a long scroll through a big server, all within `UNUSED_FOR`), the
+/// ones drawn longest ago go.
+const MAX_TEXTURES: usize = crate::VIEWS as usize / 2;
+
 enum Slot {
     Loading,
     /// The texture, and when it was last asked for.
@@ -59,6 +65,29 @@ impl Cache {
             Slot::Ready(_, used) => now.duration_since(*used) < UNUSED_FOR,
             Slot::Loading | Slot::Failed => true,
         });
+    }
+
+    /// Lets go of the pictures drawn longest ago while there are more than
+    /// `max` of them.
+    fn trim(&mut self, max: usize) {
+        if self.map.len() <= max {
+            return;
+        }
+        let mut ready: Vec<(Instant, (String, Fit))> = self
+            .map
+            .iter()
+            .filter_map(|(key, slot)| match slot {
+                Slot::Ready(_, used) => Some((*used, key.clone())),
+                Slot::Loading | Slot::Failed => None,
+            })
+            .collect();
+        let Some(extra) = ready.len().checked_sub(max).filter(|n| *n > 0) else {
+            return;
+        };
+        ready.sort_unstable_by_key(|(used, _)| *used);
+        for (_, key) in ready.into_iter().take(extra) {
+            self.map.remove(&key);
+        }
     }
 }
 
@@ -122,11 +151,10 @@ impl Images {
                     Slot::Failed
                 }
             };
-            me.cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .map
-                .insert(key, slot);
+            let mut cache = me.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.map.insert(key, slot);
+            cache.trim(MAX_TEXTURES);
+            drop(cache);
             me.ctx.request_repaint();
         });
         None

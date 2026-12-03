@@ -47,3 +47,27 @@ Uma sondagem à parte confirmou o custo do driver. Abrir o adaptador e criar
 o dispositivo, já com 65.536 descritores e sem textura nenhuma, deixou 76 MB
 de memória privada em regiões de 4 MB ou mais, 38 MB deles write-combined.
 Liberar o adaptador WARP (o software do Windows) não soltou nada.
+
+## O tamanho do heap de descritores
+
+O tamanho não pode acompanhar o uso. Um heap de descritores visível aos
+shaders tem tamanho fixo, só um fica ligado por vez, e trocar de heap pode
+fazer a placa esperar até ficar ociosa
+([Microsoft](https://learn.microsoft.com/en-us/windows/win32/direct3d12/shader-visible-descriptor-heaps)).
+O wgpu 30 cria o seu único heap junto com o dispositivo, e a proposta de
+dimensioná-los por command buffer
+([gfx-rs/wgpu#7680](https://github.com/gfx-rs/wgpu/issues/7680)) ainda não
+foi implementada. Por isso quem guarda texturas é que se mantém dentro dele:
+
+- **imagens** (avatares e anexos), que só saíam por tempo, ficam em no
+  máximo metade do heap (32.768), indo primeiro as desenhadas há mais tempo;
+- **figurinhas** têm um orçamento de pixels;
+- **slides** saem até um minuto depois de deixarem de ser desenhados.
+
+Contadas com `cargo xtask medir` (`ui.texturas`, o máximo de cada cenário):
+
+| Cenário | Texturas |
+| --- | --- |
+| ocioso num canal de texto | 18 |
+| mensagens | 18 |
+| seletor de figurinhas aberto e animado (35 animações) | 54 |

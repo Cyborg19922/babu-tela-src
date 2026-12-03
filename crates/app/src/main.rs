@@ -206,6 +206,9 @@ impl eframe::App for App {
             // frame may take more than one pass).
             probe::since("ui.desenho", started);
             probe::count("ui.passadas", 1);
+            // How many textures egui keeps, against `VIEWS`.
+            let textures = ui.ctx().tex_manager().read().num_allocated();
+            probe::record("ui.texturas", textures as f64);
             if self.last_frame.is_none()
                 && let Some(at) = probe::STARTED.get()
             {
@@ -311,11 +314,21 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
-/// How many textures and buffers egui's device can have bound at once on
-/// Direct3D 12 (`wgpu_options`): 2 MB of descriptors on NVIDIA, where
-/// wgpu's default of a million took 31 MB. egui binds one per texture it
-/// keeps, and the app keeps far fewer textures than this.
-const VIEWS: u32 = 65_536;
+/// How many textures egui's device can have bound at once on Direct3D 12
+/// (`wgpu_options`): 2 MB of descriptors on NVIDIA, where wgpu's default
+/// of a million took 31 MB. egui binds one per texture.
+///
+/// The number cannot follow what the app uses. A shader-visible descriptor
+/// heap has a fixed size, only one is bound at a time, and switching to
+/// another may make the GPU wait until it is idle (Microsoft's "Shader
+/// Visible Descriptor Heaps"); wgpu makes its one heap when the device is
+/// created (gfx-rs/wgpu#7680 would size them per command buffer). So what
+/// keeps textures keeps within it. The pictures, whose only bound was
+/// time, keep to half of it (images.rs); the stickers have a budget of
+/// pixels, and the slides go within a minute of being last drawn.
+/// `cargo xtask medir` records how many there are (`ui.texturas`): 18 in a
+/// chat, 54 with the sticker picker open.
+pub(crate) const VIEWS: u32 = 65_536;
 
 /// Whether Direct3D 12 sees a GPU that is not Windows' software one (old
 /// GPUs and drivers have none; wgpu then picks between Vulkan and OpenGL).
