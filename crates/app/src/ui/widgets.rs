@@ -110,22 +110,44 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let font = theme::bold(if self.small { 13.0 } else { 14.0 });
-        let pad = if self.small {
+    fn font(&self) -> FontId {
+        theme::bold(if self.small { 13.0 } else { 14.0 })
+    }
+
+    /// Around the text.
+    fn pad(&self) -> Vec2 {
+        if self.small {
             vec2(10.0, 5.0)
         } else if self.wide {
             vec2(16.0, 11.0)
         } else {
             vec2(16.0, 9.0)
-        };
+        }
+    }
+
+    /// How wide it is drawn: a `wide` one takes what is left of the row.
+    pub fn width(&self, ui: &Ui) -> f32 {
+        let text = ui
+            .painter()
+            .layout_no_wrap(self.text.to_owned(), self.font(), TEXT());
+        let w = text.size().x + self.pad().x * 2.0;
+        if self.wide {
+            ui.available_width().max(w)
+        } else {
+            w
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
         let ink = match self.kind {
             Kind::Primary => ACCENT_INK(),
             Kind::Ghost => TEXT(),
             Kind::Danger => Color32::WHITE,
         };
-        let galley = ui.painter().layout_no_wrap(self.text.to_owned(), font, ink);
-        let mut size = galley.size() + pad * 2.0;
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.text.to_owned(), self.font(), ink);
+        let mut size = galley.size() + self.pad() * 2.0;
         if self.wide {
             size.x = ui.available_width().max(size.x);
         }
@@ -163,6 +185,25 @@ impl<'a> Button<'a> {
             resp
         }
     }
+}
+
+/// Buttons side by side in the middle of the row, each with what it stands
+/// for. Returns what the one clicked stands for.
+pub fn centered_buttons<T>(ui: &mut Ui, buttons: Vec<(Button<'_>, T)>) -> Option<T> {
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let total = buttons.iter().map(|(b, _)| b.width(ui)).sum::<f32>()
+            + gap * buttons.len().saturating_sub(1) as f32;
+        ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+        let mut clicked = None;
+        for (button, what) in buttons {
+            if button.show(ui).clicked() {
+                clicked = Some(what);
+            }
+        }
+        clicked
+    })
+    .inner
 }
 
 /// "Continuar com o Google" the way Google's branding guidelines draw it

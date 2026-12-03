@@ -113,7 +113,7 @@ Para testar uma conversa, use a sessão de teste em `PROSA_SMOKE_TOKEN` e indiqu
 | --- | --- |
 | Interface | `hover:engrenagem:geral`, `click:400:300`, `keys:texto`, `enter`, `open:licencas`, `abrir-link:https://exemplo.com` |
 | Configurações | `open:settings`, `aba-config:aparencia`, `tema:#0a1a36:-`, `idioma:en`, `scroll-modal:600` |
-| Servidor | `pop:server-menu`, `config-servidor:membros`, `menu-canal:geral`, `menu-trilho`, `silenciar-canal:geral`, `open:notificacoes`, `open:apelido`, `apelido:Babu` |
+| Servidor | `pop:server-menu`, `config-servidor:membros`, `perfil:beto`, `menu-canal:geral`, `menu-trilho`, `silenciar-canal:geral`, `open:notificacoes`, `open:apelido`, `apelido:Babu` |
 | Emoji | `pop:emoji`, `wait-emoji:30`, `emoji-search:coração`, `emoji-tone:2`, `pop:react` |
 | Chamada e slides | `tela-cheia:on`, `rclick:quadro:beto`, `assistir:ana`, `parar-de-assistir:ana`, `apresentar:C:\dados\aula.pdf`, `slide:2`, `tecla:PageDown`, `apresentar:fim` |
 | Anotações | `anotar:ana`, `ferramenta:rect`, `cor:3`, `arrastar:anotacao`, `desfazer`, `limpar:meus` |

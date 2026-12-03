@@ -714,6 +714,19 @@ impl Smoke {
                 let uid = core.me_id();
                 core.open_modal(Modal::Profile { uid });
             }
+            // perfil:<user name> opens their profile, as a click on them in
+            // the members' list does.
+            ("perfil", who) => {
+                match core
+                    .users
+                    .values()
+                    .find(|u| u.username == who)
+                    .map(|u| u.id)
+                {
+                    Some(uid) => core.open_modal(Modal::Profile { uid }),
+                    None => self.misses.push(step.to_owned()),
+                }
+            }
             ("open", "edit-channel") => {
                 if let Some(cid) = core.view.channel() {
                     core.open_edit_channel(cid);

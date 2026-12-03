@@ -878,13 +878,20 @@ fn profile(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
                     });
                 }
             } else {
-                ui.horizontal(|ui| {
-                    let n = if friend { 2.0 } else { 3.0 };
-                    ui.add_space(((ui.available_width() - n * 120.0) / 2.0).max(0.0));
-                    if Button::primary(t!("modal.message_btn")).show(ui).clicked() {
-                        acts.later(move |c| c.open_dm(uid));
-                    }
-                    if !friend && Button::ghost(t!("modal.add_friend_btn")).show(ui).clicked() {
+                #[derive(Clone, Copy)]
+                enum Choice {
+                    Message,
+                    Friend,
+                    Block,
+                }
+                let mut row = vec![(Button::primary(t!("modal.message_btn")), Choice::Message)];
+                if !friend {
+                    row.push((Button::ghost(t!("modal.add_friend_btn")), Choice::Friend));
+                }
+                row.push((Button::ghost(t!("modal.block")), Choice::Block));
+                match widgets::centered_buttons(ui, row) {
+                    Some(Choice::Message) => acts.later(move |c| c.open_dm(uid)),
+                    Some(Choice::Friend) => {
                         let name = u.username.clone();
                         acts.later(move |c| {
                             c.call(
@@ -894,17 +901,16 @@ fn profile(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
                             )
                         });
                     }
-                    if Button::ghost(t!("modal.block")).show(ui).clicked() {
-                        acts.later(move |c| {
-                            c.confirm(
-                                t!("modal.block"),
-                                t!("modal.block_body"),
-                                t!("modal.block"),
-                                Action::Block(uid),
-                            )
-                        });
-                    }
-                });
+                    Some(Choice::Block) => acts.later(move |c| {
+                        c.confirm(
+                            t!("modal.block"),
+                            t!("modal.block_body"),
+                            t!("modal.block"),
+                            Action::Block(uid),
+                        )
+                    }),
+                    None => {}
+                }
             }
             // The end-to-end encryption with them (ui/security.rs).
             ui.add_space(8.0);
@@ -969,41 +975,31 @@ fn profile(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
     }
     if !me && uid != s.owner_id && (s.can(P_KICK) || s.can(P_BAN)) {
         widgets::divider(ui);
-        ui.vertical_centered(|ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - 180.0) / 2.0).max(0.0));
-                if s.can(P_KICK)
-                    && Button::danger(t!("modal.kick_btn"))
-                        .small()
-                        .show(ui)
-                        .clicked()
-                {
-                    acts.later(move |c| {
-                        c.confirm(
-                            t!("modal.kick_title"),
-                            t!("modal.kick_body"),
-                            t!("modal.kick_btn"),
-                            Action::Kick { sid, uid },
-                        )
-                    });
-                }
-                if s.can(P_BAN)
-                    && Button::danger(t!("modal.ban_btn"))
-                        .small()
-                        .show(ui)
-                        .clicked()
-                {
-                    acts.later(move |c| {
-                        c.confirm(
-                            t!("modal.ban_title"),
-                            t!("modal.ban_body"),
-                            t!("modal.ban_btn"),
-                            Action::Ban { sid, uid },
-                        )
-                    });
-                }
-            });
-        });
+        // Each button with its confirmation: title, text, button, action.
+        let mut row = Vec::new();
+        if s.can(P_KICK) {
+            let kick = t!("modal.kick_btn");
+            let confirm = (
+                t!("modal.kick_title"),
+                t!("modal.kick_body"),
+                kick,
+                Action::Kick { sid, uid },
+            );
+            row.push((Button::danger(kick).small(), confirm));
+        }
+        if s.can(P_BAN) {
+            let ban = t!("modal.ban_btn");
+            let confirm = (
+                t!("modal.ban_title"),
+                t!("modal.ban_body"),
+                ban,
+                Action::Ban { sid, uid },
+            );
+            row.push((Button::danger(ban).small(), confirm));
+        }
+        if let Some((title, body, label, action)) = widgets::centered_buttons(ui, row) {
+            acts.later(move |c| c.confirm(title, body, label, action));
+        }
     }
 }
 
