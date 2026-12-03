@@ -973,7 +973,8 @@ impl Smoke {
                 return Duration::from_secs(2);
             }
             // parar-de-assistir:<user name> and assistir:<user name>: the
-            // buttons on their screen share's tile.
+            // buttons on their screen share's tile (mine too: whether my
+            // tile shows what I share).
             ("parar-de-assistir" | "assistir", who) => {
                 match core
                     .users
@@ -1774,6 +1775,7 @@ impl Smoke {
         report["maximized"] = json!(core.shell.hwnd().map(crate::winsys::is_maximized));
         report["fullscreen"] = json!(core.ctx.input(|i| i.viewport().fullscreen));
         report["unwatched"] = json!(core.voice.unwatched());
+        report["watchingOwn"] = json!(core.voice.watching_own());
         report["draft"] = json!(core.view.channel().and_then(|c| core.drafts.get(&c)));
         report["pasting"] = json!(core.pasting);
         report["copying"] = json!(core.copying);

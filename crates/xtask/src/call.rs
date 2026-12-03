@@ -469,12 +469,17 @@ fn annotate_steps(
                 (None, Some(file)) => format!("apresentar:{}|slide:2", file.display()),
                 (None, None) => String::new(),
             };
-            // Her own screen enlarged too, so her picture at the end shows
-            // the toolbar. Beto clears his strokes before she stops him.
-            // `desenhar:on` turns on the bar over her own share (the
-            // "Desenhar" button, next to "Compartilhar tela"), which the
-            // check at the halfway mark expects.
-            let look = if share.is_some() { "|zoom:ana" } else { "" };
+            // Her own screen watched and enlarged too, so her picture at
+            // the end shows the toolbar (her tile only shows her screen
+            // once she asks for it). Beto clears his strokes before she
+            // stops him. `desenhar:on` turns on the bar over her own share
+            // (the "Desenhar" button, next to "Compartilhar tela"), which
+            // the check at the halfway mark expects.
+            let look = if share.is_some() {
+                "|assistir:ana|zoom:ana"
+            } else {
+                ""
+            };
             notes(
                 &format!(
                     "go:first-server|join|{open}{look}|{}|desenhar:on|anotar:ana|ferramenta:arrow|traco:0.6,0.6;0.9,0.9",

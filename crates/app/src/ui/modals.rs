@@ -1668,21 +1668,42 @@ const PERSON_LABEL_H: f32 = 20.0;
 const PERSON_SLIDER_H: f32 = 26.0;
 const PERSON_GAP: f32 = 8.0;
 
-/// How tall the menu of `uid` is: their voice, and the sound of their
-/// screen share while they share.
+/// Whether the menu of `uid` has "Mensagem": not for me, nor for someone
+/// I blocked (their profile has none either).
+fn person_messages(core: &Core, uid: i64) -> bool {
+    uid != core.me_id() && !core.blocks.contains(&uid)
+}
+
+/// How tall the menu of `uid` is: "Mensagem", their voice, and the sound
+/// of their screen share while they share.
 fn person_height(core: &Core, uid: i64) -> f32 {
     let block = PERSON_ROW_H + PERSON_LABEL_H + PERSON_SLIDER_H;
+    let message = if person_messages(core, uid) {
+        PERSON_ROW_H + PERSON_GAP + 1.0
+    } else {
+        0.0
+    };
     let screen = if core.shares_screen(uid) {
         PERSON_GAP + 1.0 + block
     } else {
         0.0
     };
-    PERSON_TITLE_H + block + screen + PERSON_GAP
+    PERSON_TITLE_H + message + block + screen + PERSON_GAP
 }
 
-/// Silence or turn up or down `uid` here, as Discord's right click does:
-/// their voice, and apart from it the PC's sound of their screen share.
-/// Only on this PC; the others hear them as before.
+/// The line between the groups of the menu of someone in a call, after
+/// `PERSON_GAP`.
+fn person_line(ui: &mut Ui) {
+    ui.add_space(PERSON_GAP);
+    let (line, _) = ui.allocate_exact_size(vec2(PERSON_W, 1.0), Sense::hover());
+    ui.painter()
+        .hline(line.x_range(), line.center().y, Stroke::new(1.0, BG4()));
+}
+
+/// The menu of someone in a call, as Discord's right click has it: a
+/// message to them, then how loud they play here (their voice, and apart
+/// from it the PC's sound of their screen share). The sound is only on this
+/// PC; the others hear them as before.
 fn person_menu(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
     ui.set_width(PERSON_W);
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -1699,6 +1720,17 @@ fn person_menu(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
         galley,
         TEXT(),
     );
+    if person_messages(core, uid) {
+        if menu_action(ui, t!("modal.message_btn")) {
+            // The conversation opens in the window, not over the call.
+            super::stage::set_fullscreen(ui.ctx(), false);
+            acts.later(move |c| {
+                c.pop = None;
+                c.open_dm(uid);
+            });
+        }
+        person_line(ui);
+    }
     let set = move |acts: &mut Acts, audio: crate::prefs::PersonAudio, keep: bool| {
         acts.later(move |c| c.set_person_audio(uid, audio, keep));
     };
@@ -1724,10 +1756,7 @@ fn person_menu(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
         );
     }
     if core.shares_screen(uid) {
-        ui.add_space(PERSON_GAP);
-        let (line, _) = ui.allocate_exact_size(vec2(PERSON_W, 1.0), Sense::hover());
-        ui.painter()
-            .hline(line.x_range(), line.center().y, Stroke::new(1.0, BG4()));
+        person_line(ui);
         if menu_check(ui, t!("modal.mute_stream"), audio.screen_muted) {
             set(
                 acts,
@@ -1756,6 +1785,27 @@ fn person_menu(ui: &mut Ui, core: &Core, uid: i64, acts: &mut Acts) {
         }
     }
     ui.add_space(PERSON_GAP);
+}
+
+/// A menu row that does something, as wide as `menu_check`'s and lit the
+/// same way. Returns whether it was clicked.
+fn menu_action(ui: &mut Ui, text: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(PERSON_W, PERSON_ROW_H), Sense::click());
+    crate::smoke::target(|| format!("menu:{text}"), rect);
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let hovered = resp.hovered();
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), ACCENT_2());
+    }
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        theme::body(),
+        if hovered { Color32::WHITE } else { TEXT() },
+    );
+    resp.clicked()
 }
 
 /// A menu row with a box to tick at its right. Returns whether it was
