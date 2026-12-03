@@ -383,7 +383,8 @@ fn nav_menu(ui: &mut Ui, core: &Core, tab: &mut SettingsTab, acts: &mut Acts) {
         }
     }
     line(ui);
-    if nav_row_danger(ui, Icon::LogOut, t!("settings.signout")).clicked() {
+    let out = nav_row_danger(ui, Icon::LogOut, t!("settings.signout"));
+    if out.on_hover_text(t!("settings.signout_hint")).clicked() {
         acts.later(|c| c.logout(false));
     }
 }
@@ -729,17 +730,8 @@ fn account(ui: &mut Ui, core: &Core, display_name: &mut String, acts: &mut Acts)
     });
 
     rule(ui);
+    // Signing out is at the bottom of the menu, from every section.
     heading(ui, "gerenciar", t!("settings.sub_manage"));
-    row(
-        ui,
-        t!("settings.signout"),
-        t!("settings.signout_hint"),
-        |ui| {
-            if row_button(ui, t!("settings.signout_btn"), false).clicked() {
-                acts.later(|c| c.logout(false));
-            }
-        },
-    );
     row(
         ui,
         t!("settings.delete_account"),
@@ -1204,12 +1196,6 @@ fn preview(ui: &mut Ui, core: &Core) {
                         ui.label(egui::RichText::new(t!("settings.tab_appearance")).color(MUTED()));
                     });
                 });
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let _ = Button::primary(t!("settings.save")).small().show(ui);
-                let _ = Button::ghost(t!("common.cancel")).small().show(ui);
             });
         });
 }

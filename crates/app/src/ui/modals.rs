@@ -27,10 +27,7 @@ const WIDE: f32 = 720.0 - 44.0;
 fn is_wide(m: &Modal) -> bool {
     matches!(
         m,
-        Modal::EditChannel { .. }
-            | Modal::Reports { .. }
-            | Modal::Share { .. }
-            | Modal::Player { .. }
+        Modal::EditChannel { .. } | Modal::Share { .. } | Modal::Player { .. }
     )
 }
 
@@ -135,7 +132,6 @@ fn body(ui: &mut Ui, core: &mut Core, m: &mut Modal, focus: bool, acts: &mut Act
             reason,
             detail,
         } => report(ui, core, *mid, reason, detail, acts),
-        Modal::Reports { sid } => reports(ui, core, *sid, acts, false),
         Modal::Requests { sid } => requests(ui, core, *sid, acts, false),
         Modal::Share {
             tab,
@@ -1073,14 +1069,12 @@ fn report(
     });
 }
 
-pub(super) fn reports(ui: &mut Ui, core: &Core, sid: i64, acts: &mut Acts, in_page: bool) {
+/// The reports of messages in a server, in its settings' "Denúncias".
+pub(super) fn reports(ui: &mut Ui, core: &Core, sid: i64, acts: &mut Acts) {
     let Some(s) = core.server(sid) else {
         acts.later(Core::close_modal);
         return;
     };
-    if !in_page {
-        widgets::h3(ui, t!("modal.reports_title"));
-    }
     let n = s.reports.len();
     let count = match n {
         0 => t!("modal.reports_none_pending").to_owned(),
@@ -1220,13 +1214,6 @@ pub(super) fn reports(ui: &mut Ui, core: &Core, sid: i64, acts: &mut Acts, in_pa
                 });
             });
         ui.add_space(10.0);
-    }
-    if !in_page {
-        foot(ui, |ui| {
-            if Button::ghost(t!("common.close")).show(ui).clicked() {
-                acts.later(Core::close_modal);
-            }
-        });
     }
 }
 

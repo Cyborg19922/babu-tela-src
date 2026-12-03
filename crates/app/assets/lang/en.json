@@ -175,7 +175,6 @@
   "settings.photo": "Profile picture",
   "settings.change": "Change",
   "settings.signout_hint": "You leave this PC; to come back, sign in with Google again.",
-  "settings.signout_btn": "Sign out",
   "settings.delete_hint": "Deletes the account, the profile and the messages. Cannot be undone.",
   "settings.desktop_notifications": "Enable notifications",
   "settings.server_notify_hint": "Each server can be set to warn about what you want: server menu > Notification settings.",
@@ -211,7 +210,7 @@
   "settings.accent_purple": "Purple",
   "settings.accent_white": "White",
   "settings.preview": "Preview",
-  "settings.preview_text": "This is how messages and buttons look.",
+  "settings.preview_text": "This is how messages look.",
   "settings.close": "Close (Esc)",
 
   "tor.restart_on": "Babu Tela will reopen and go through Tor. The first time takes a little longer, while it joins the network.",

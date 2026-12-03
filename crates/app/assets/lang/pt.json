@@ -175,7 +175,6 @@
   "settings.photo": "Foto de perfil",
   "settings.change": "Alterar",
   "settings.signout_hint": "Você sai deste PC; para voltar, entre de novo com o Google.",
-  "settings.signout_btn": "Sair",
   "settings.delete_hint": "Apaga a conta, o perfil e as mensagens. Não dá para desfazer.",
   "settings.desktop_notifications": "Ativar notificações",
   "settings.server_notify_hint": "Em cada servidor dá para escolher o que avisa: menu do servidor > Config. de notificação.",
@@ -211,7 +210,7 @@
   "settings.accent_purple": "Roxo",
   "settings.accent_white": "Branco",
   "settings.preview": "Prévia",
-  "settings.preview_text": "É assim que as mensagens e os botões ficam.",
+  "settings.preview_text": "É assim que as mensagens ficam.",
   "settings.close": "Fechar (Esc)",
 
   "tor.restart_on": "O Babu Tela vai abrir de novo e passar pelo Tor. A primeira vez demora um pouco mais, enquanto ele entra na rede.",

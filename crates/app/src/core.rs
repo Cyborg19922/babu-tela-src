@@ -351,9 +351,6 @@ pub enum Modal {
         reason: usize,
         detail: String,
     },
-    Reports {
-        sid: i64,
-    },
     /// Who asked to join this private server.
     Requests {
         sid: i64,
@@ -2133,7 +2130,8 @@ impl Core {
                 }
                 self.toast("Pedido de amizade enviado.");
             }
-            Then::ReopenReports(sid) => self.open_modal(Modal::Reports { sid }),
+            // Back to the reports, where the confirmation took me from.
+            Then::ReopenReports(sid) => self.open_server_settings_at(sid, ServerTab::Reports),
             Then::RoleDeleted => {
                 if let Some(Modal::ServerSettings { role, .. }) = &mut self.modal {
                     *role = None;
@@ -3469,7 +3467,6 @@ impl Core {
                 .current_server()
                 .is_none_or(|s| s.channel(*cid).is_none()),
             Some(Modal::ServerSettings { sid, .. })
-            | Some(Modal::Reports { sid })
             | Some(Modal::Requests { sid })
             | Some(Modal::NewChannel { sid, .. }) => self.server(*sid).is_none(),
             _ => false,

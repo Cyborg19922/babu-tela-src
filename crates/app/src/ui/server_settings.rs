@@ -175,7 +175,7 @@ pub fn draw(ctx: &egui::Context, core: &mut Core, m: &mut Modal, acts: &mut Acts
                     ServerTab::Bans => bans(ui, core, sid, acts),
                     ServerTab::Reports => {
                         title(ui, t!("modal.reports_title"), t!("server.reports_hint"));
-                        reports(ui, core, sid, acts, true);
+                        reports(ui, core, sid, acts);
                     }
                 }
                 ui.add_space(if dirty { 90.0 } else { 40.0 });

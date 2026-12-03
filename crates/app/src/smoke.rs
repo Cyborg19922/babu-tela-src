@@ -1967,7 +1967,6 @@ fn modal_name(m: &Modal) -> &'static str {
         Modal::Profile { .. } => "profile",
         Modal::Settings { .. } => "settings",
         Modal::Report { .. } => "report",
-        Modal::Reports { .. } => "reports",
         Modal::Requests { .. } => "requests",
         Modal::Confirm { .. } => "confirm",
         Modal::Player { .. } => "player",
