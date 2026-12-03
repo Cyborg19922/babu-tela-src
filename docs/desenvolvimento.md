@@ -79,7 +79,7 @@ Cada cenário rodou três vezes com cada controle, alternando os controles entre
 
 ## Medições
 
-Sem argumentos, `cargo xtask medir` executa `mensagens`, `ocioso`, `figurinhas`, `voz`, `tela`, `midia` e `arquivos`. Também aceita vários cenários por nome. O perfil `medir` gera um app otimizado com compilação incremental. Os cenários adicionais `captura` e `qualidades` comparam caminhos de captura e resoluções na mesma chamada. [Cenários de medição](../crates/xtask/src/medir.rs)
+Sem argumentos, `cargo xtask medir` executa `mensagens`, `ocioso`, `figurinhas`, `voz`, `tela`, `midia` e `arquivos`. Também aceita vários cenários por nome. O perfil `medir` gera um app otimizado com compilação incremental. Os cenários adicionais `captura` e `qualidades` comparam caminhos de captura e resoluções na mesma chamada. `janela` maximiza o app num canal de texto e o minimiza e restaura 20 vezes, sem tirar o teclado de quem o usa. Ele mede o processador que cada restauração gasta além do repouso e se a memória, os handles e os objetos GDI e USER voltam ao mesmo ponto a cada ciclo. `janela-video` faz o mesmo 5 vezes com um vídeo 720p tocando enquanto a janela está minimizada. `janela-bandeja` fecha a janela na bandeja e a abre de lá 10 vezes, como o **Abrir** da bandeja. Nesse cenário, a janela vem para a frente e toma o teclado a cada abertura. [Cenários de medição](../crates/xtask/src/medir.rs) · [Resultados](../build/medidas/janela.md)
 
 ```powershell
 cargo xtask medir voz --segundos 30 --ruido ia --rotulo voz-ia

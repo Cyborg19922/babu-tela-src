@@ -192,6 +192,9 @@ pub struct Player {
     shared: Arc<Shared>,
     cmds: Sender<Cmd>,
     texture: Option<egui::TextureHandle>,
+    /// The newest picture, not in the texture yet: while the window is
+    /// minimized (see `tick`).
+    unseen: Option<Arc<egui::ColorImage>>,
     muted: bool,
     /// When it was last played (a count, not a time): the oldest closes
     /// first.
@@ -282,29 +285,44 @@ impl Player {
     /// Every frame: shows the picture whose time has come and notices the
     /// end.
     fn tick(&mut self, ctx: &egui::Context) {
-        if !self.playing() {
-            return;
-        }
+        let playing = self.playing();
         let now = self.shared.now();
-        let mut newest = None;
-        {
-            let mut frames = Shared::lock(&self.shared.frames);
-            while frames.front().is_some_and(|f| f.pts <= now) {
-                newest = frames.pop_front();
+        if playing {
+            let mut newest = None;
+            {
+                let mut frames = Shared::lock(&self.shared.frames);
+                while frames.front().is_some_and(|f| f.pts <= now) {
+                    newest = frames.pop_front();
+                }
+            }
+            if let Some(f) = newest {
+                // A place for the next picture: the decoder makes it.
+                self.shared.wake.ring();
+                self.unseen = Some(f.image);
             }
         }
-        if let Some(f) = newest {
-            // A place for the next picture: the decoder makes it.
-            self.shared.wake.ring();
+        // Minimized, the window is not painted, and egui keeps every change
+        // to a texture until a frame is: a picture handed over on each pass
+        // piled up there, each one a picture the decoder could not write
+        // over again. Measured with a 720p video playing 10 s while
+        // minimized: 320 MB more, all of it uploaded at once as the window
+        // came back (56 to 82 ms of the processor; 4 to 11 ms now). The
+        // newest waits here instead, for the next frame that is painted.
+        if ctx.input(|i| i.viewport().visible()) != Some(false)
+            && let Some(image) = self.unseen.take()
+        {
             let uploading = std::time::Instant::now();
             crate::probe::count("midia.quadros", 1);
             let options = egui::TextureOptions::LINEAR;
             match &mut self.texture {
-                Some(t) if t.size() == f.image.size => t.set_partial([0, 0], f.image, options),
-                Some(t) => t.set(f.image, options),
-                None => self.texture = Some(ctx.load_texture("midia", f.image, options)),
+                Some(t) if t.size() == image.size => t.set_partial([0, 0], image, options),
+                Some(t) => t.set(image, options),
+                None => self.texture = Some(ctx.load_texture("midia", image, options)),
             }
             crate::probe::since("midia.textura", uploading);
+        }
+        if !playing {
+            return;
         }
         // The next picture's time, for the repaint below.
         let next = Shared::lock(&self.shared.frames).front().map(|f| f.pts);
@@ -478,6 +496,7 @@ impl Media {
             shared,
             cmds,
             texture: None,
+            unseen: None,
             muted: false,
             used: 0,
         }
