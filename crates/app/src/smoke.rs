@@ -603,7 +603,9 @@ impl Smoke {
             // (core.rs `SettingsTab::key`).
             ("aba-config", key) => {
                 if let Some(crate::core::Modal::Settings { tab, .. }) = &mut core.modal
-                    && let Some(t) = crate::core::SettingsTab::ALL.iter().find(|t| t.key() == key)
+                    && let Some(t) = crate::core::SettingsTab::ALL
+                        .iter()
+                        .find(|t| t.key() == key)
                 {
                     *tab = *t;
                 }
@@ -679,9 +681,7 @@ impl Smoke {
             // tema:<base>:<accent>, each a hex colour or "-" for the app's
             // own: the theme Configurações > Aparência sets.
             ("tema", rest) => {
-                let rgb = |v: &str| {
-                    crate::theme::parse_hex(v).map(|c| [c.r(), c.g(), c.b()])
-                };
+                let rgb = |v: &str| crate::theme::parse_hex(v).map(|c| [c.r(), c.g(), c.b()]);
                 let (base, accent) = rest.split_once(':').unwrap_or((rest, "-"));
                 core.set_theme(rgb(base), rgb(accent));
             }

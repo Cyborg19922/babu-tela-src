@@ -187,12 +187,12 @@ fn app(ui: &mut Ui, core: &mut Core, acts: &mut Acts) {
         });
 }
 
-/// A centred message for an area with nothing to show (`.empty`).
 /// Whether a section of a server's settings is shown to me there.
 pub fn server_settings_shown(s: &crate::model::Server, tab: crate::core::ServerTab) -> bool {
     server_settings::shown(s, tab)
 }
 
+/// A centred message for an area with nothing to show (`.empty`).
 pub fn empty(ui: &mut Ui, title: &str, text: &str) {
     ui.with_layout(
         Layout::centered_and_justified(egui::Direction::TopDown),

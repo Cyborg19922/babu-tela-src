@@ -2862,7 +2862,11 @@ impl Core {
         let dm = self.dms.iter().position(|d| d.id == cid);
         // What this server was set to warn about, and whether the server or
         // the channel is silenced here.
-        let sid = self.servers.iter().find(|s| s.channel(cid).is_some()).map(|s| s.id);
+        let sid = self
+            .servers
+            .iter()
+            .find(|s| s.channel(cid).is_some())
+            .map(|s| s.id);
         let (level, silenced) = match sid {
             Some(sid) => (
                 self.notify_level(sid),
@@ -4701,6 +4705,15 @@ pub fn mentions(content: &str, username: &str) -> bool {
     false
 }
 
+/// Puts `id` in the list, or takes it out if it was there.
+fn toggle(list: &mut Vec<i64>, id: i64) {
+    if let Some(i) = list.iter().position(|x| *x == id) {
+        list.remove(i);
+    } else {
+        list.push(id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4825,14 +4838,5 @@ mod tests {
         place(&mut list, sent(4, "a"));
         assert_eq!(ids(&list), [1, 2, 3, 4]);
         assert!(list.iter().all(|m| !m.pending));
-    }
-}
-
-/// Puts `id` in the list, or takes it out if it was there.
-fn toggle(list: &mut Vec<i64>, id: i64) {
-    if let Some(i) = list.iter().position(|x| *x == id) {
-        list.remove(i);
-    } else {
-        list.push(id);
     }
 }

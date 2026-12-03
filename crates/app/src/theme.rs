@@ -87,7 +87,8 @@ impl Palette {
                 Color32::WHITE
             };
             let soft = |c: u8| (f32::from(c) * 0.16).round() as u8;
-            p.accent_soft = Color32::from_rgba_premultiplied(soft(a.r()), soft(a.g()), soft(a.b()), 0x29);
+            p.accent_soft =
+                Color32::from_rgba_premultiplied(soft(a.r()), soft(a.g()), soft(a.b()), 0x29);
         }
         p
     }
@@ -113,7 +114,11 @@ fn to_hsl(c: Color32) -> (f32, f32, f32) {
         return (0.0, 0.0, l);
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         (g - b) / d + if g < b { 6.0 } else { 0.0 }
     } else if max == g {
@@ -127,7 +132,11 @@ fn to_hsl(c: Color32) -> (f32, f32, f32) {
 fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
     let l = l.clamp(0.0, 1.0);
     let s = s.clamp(0.0, 1.0);
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let p = 2.0 * l - q;
     let hue = |mut t: f32| {
         t = t.rem_euclid(1.0);

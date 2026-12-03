@@ -416,7 +416,8 @@ pub fn pill(ui: &mut Ui, name: &str, color: Option<&str>) -> Response {
     let galley = ui.painter().layout_no_wrap(name.to_owned(), font, TEXT());
     let size = vec2(galley.size().x + 9.0 + 8.0 + 6.0 + 9.0, 20.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    ui.painter().rect_filled(rect, CornerRadius::same(10), BG3());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(10), BG3());
     let dot = color.and_then(theme::parse_hex).unwrap_or(FAINT());
     ui.painter()
         .circle_filled(pos2(rect.left() + 13.0, rect.center().y), 4.0, dot);

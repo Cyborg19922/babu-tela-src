@@ -11,10 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::Acts;
 use super::widgets::{self, Button};
-use crate::core::{
-    Action, Core, ErrTo, FormId, Modal, PopKind, ShareTab,
-    StickerTab, Then,
-};
+use crate::core::{Action, Core, ErrTo, FormId, Modal, PopKind, ShareTab, StickerTab, Then};
 use crate::giphy::{self, FeedView, Frames, Lookup};
 use crate::icons::Icon;
 use crate::markdown;
@@ -261,7 +258,13 @@ pub(super) fn submitted(ui: &Ui, resp: &egui::Response) -> bool {
     resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
 }
 
-pub(super) fn select(ui: &mut Ui, id: &'static str, label: &str, value: &mut usize, options: &[&str]) -> bool {
+pub(super) fn select(
+    ui: &mut Ui,
+    id: &'static str,
+    label: &str,
+    value: &mut usize,
+    options: &[&str],
+) -> bool {
     if !label.is_empty() {
         ui.label(
             egui::RichText::new(label.to_uppercase())
@@ -1935,7 +1938,11 @@ fn server_menu_groups(core: &Core, s: &Server) -> Vec<Vec<Entry>> {
         first.push(Entry::NewChannel);
         first.push(Entry::NewCategory);
     }
-    let mut groups = vec![first, vec![Entry::Notify], vec![Entry::Nick, Entry::HideMuted]];
+    let mut groups = vec![
+        first,
+        vec![Entry::Notify],
+        vec![Entry::Nick, Entry::HideMuted],
+    ];
     if s.owner_id != core.me_id() {
         groups.push(vec![Entry::Leave]);
     }
@@ -2000,7 +2007,12 @@ fn server_menu(ui: &mut Ui, core: &Core, width: f32, acts: &mut Acts) {
                     false,
                     Trail::Check(core.hides_muted(sid)),
                 ),
-                Entry::Leave => (Icon::LogOut, t!("modal.leave_server_title"), true, Trail::None),
+                Entry::Leave => (
+                    Icon::LogOut,
+                    t!("modal.leave_server_title"),
+                    true,
+                    Trail::None,
+                ),
             };
             if !drop_row(ui, Some(icon), text, danger, trail) {
                 continue;
@@ -2089,13 +2101,15 @@ fn drop_row(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool, trail: Tr
     let right = rect.right() - 10.0;
     let text_w = (right - x - 26.0).max(20.0);
     let galley = ui.painter().layout_job({
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(text.to_owned(), theme::body(), ink);
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), theme::body(), ink);
         job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
         job
     });
-    ui.painter()
-        .galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, ink);
+    ui.painter().galley(
+        pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
     match trail {
         Trail::None => {}
         Trail::Chevron => {
@@ -2160,7 +2174,13 @@ fn channel_menu(ui: &mut Ui, core: &Core, cid: i64, acts: &mut Acts) {
     }
     drop_line(ui);
     let muted = core.channel_muted(cid);
-    if drop_row(ui, None, t!("server.mute_channel"), false, Trail::Check(muted)) {
+    if drop_row(
+        ui,
+        None,
+        t!("server.mute_channel"),
+        false,
+        Trail::Check(muted),
+    ) {
         acts.later(move |c| c.toggle_mute_channel(cid));
     }
     if manages_channel(core, cid) {
@@ -2190,10 +2210,22 @@ fn rail_menu(ui: &mut Ui, core: &Core, sid: i64, acts: &mut Acts) {
     }
     drop_line(ui);
     let muted = core.server_muted(sid);
-    if drop_row(ui, None, t!("server.mute_server"), false, Trail::Check(muted)) {
+    if drop_row(
+        ui,
+        None,
+        t!("server.mute_server"),
+        false,
+        Trail::Check(muted),
+    ) {
         acts.later(move |c| c.toggle_mute_server(sid));
     }
-    if drop_row(ui, None, t!("server.notify_settings"), false, Trail::Chevron) {
+    if drop_row(
+        ui,
+        None,
+        t!("server.notify_settings"),
+        false,
+        Trail::Chevron,
+    ) {
         acts.later(move |c| c.open_notify_settings(sid));
     }
 }

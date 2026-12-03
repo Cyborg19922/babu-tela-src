@@ -1004,7 +1004,14 @@ fn mention_list(
                             pos2(rect.left() + 8.0, rect.center().y - 13.0),
                             Vec2::splat(26.0),
                         );
-                        widgets::paint_avatar(ui, core, u, av, true, if lit { BG3() } else { BG1() });
+                        widgets::paint_avatar(
+                            ui,
+                            core,
+                            u,
+                            av,
+                            true,
+                            if lit { BG3() } else { BG1() },
+                        );
                         let name = ui.painter().layout_no_wrap(
                             u.name().to_owned(),
                             theme::bold(14.0),
@@ -1559,7 +1566,11 @@ fn message(
                     let who = r.author.as_ref().map_or(t!("chat.unknown"), |a| {
                         core.current_server().map_or(a.name(), |s| s.name_of(a))
                     });
-                    ui.label(egui::RichText::new(who).font(theme::bold(12.0)).color(TEXT()));
+                    ui.label(
+                        egui::RichText::new(who)
+                            .font(theme::bold(12.0))
+                            .color(TEXT()),
+                    );
                     let quote = match (r.content.is_empty(), &r.sticker) {
                         (false, _) => r.content.as_str(),
                         (true, Some(_)) => t!("chat.a_sticker"),
@@ -1575,10 +1586,11 @@ fn message(
                         .add(
                             egui::Label::new(
                                 egui::RichText::new(
-                                    core.current_server().map_or(author.name(), |s| s.name_of(&author)),
+                                    core.current_server()
+                                        .map_or(author.name(), |s| s.name_of(&author)),
                                 )
-                                    .font(theme::bold(14.0))
-                                    .color(color),
+                                .font(theme::bold(14.0))
+                                .color(color),
                             )
                             .sense(Sense::click())
                             .selectable(false),

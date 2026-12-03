@@ -227,7 +227,11 @@ fn bar(ui: &mut Ui, player: Option<&media::Player>, url: &str, acts: &mut Acts) 
     }
     ui.add_sized(
         vec2(label_w, 16.0),
-        egui::Label::new(egui::RichText::new(label).font(theme::tiny()).color(MUTED())),
+        egui::Label::new(
+            egui::RichText::new(label)
+                .font(theme::tiny())
+                .color(MUTED()),
+        ),
     );
 }
 

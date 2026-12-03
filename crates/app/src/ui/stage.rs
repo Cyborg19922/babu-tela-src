@@ -594,11 +594,19 @@ fn over_volume(
     const W: f32 = VOLUME_W;
     const MAX: f32 = 2.0;
     let rect = Rect::from_min_max(pos2(right.x - W, right.y - H), right);
-    let shown = if audio.screen_muted { 0.0 } else { audio.screen.clamp(0.0, MAX) };
+    let shown = if audio.screen_muted {
+        0.0
+    } else {
+        audio.screen.clamp(0.0, MAX)
+    };
     let resp = ui
         .interact(rect, id, Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{} · {:.0} %", t!("modal.volume_stream"), shown * 100.0));
+        .on_hover_text(format!(
+            "{} · {:.0} %",
+            t!("modal.volume_stream"),
+            shown * 100.0
+        ));
     let busy = resp.hovered() || resp.dragged();
     let fill = if busy {
         Color32::from_black_alpha(0xf0)
@@ -613,7 +621,11 @@ fn over_volume(
     painter.rect_filled(
         Rect::from_min_max(track.min, pos2(knob.x, track.max.y)),
         CornerRadius::same(2),
-        if audio.screen_muted { FAINT() } else { ACCENT() },
+        if audio.screen_muted {
+            FAINT()
+        } else {
+            ACCENT()
+        },
     );
     // Where 100 % is.
     let mark = track.left() + track.width() / MAX;
@@ -745,7 +757,8 @@ pub(super) fn tile(ui: &mut Ui, core: &Core, v: &VoiceUser, rect: Rect, video: b
                         if rect.width() >= 440.0 {
                             right.x = mute.rect.left() - 6.0;
                             let id = Id::unique(("tile-volume", v.user_id));
-                            let bar = Rect::from_min_max(pos2(right.x - VOLUME_W, right.y - 32.0), right);
+                            let bar =
+                                Rect::from_min_max(pos2(right.x - VOLUME_W, right.y - 32.0), right);
                             crate::smoke::target(|| format!("volume-tela:{name}"), bar);
                             if let Some((screen, keep)) = over_volume(ui, id, right, audio) {
                                 click.screen_audio = Some((
