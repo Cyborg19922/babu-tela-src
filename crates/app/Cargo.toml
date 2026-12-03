@@ -31,6 +31,7 @@ futures-util.workspace = true
 hex.workspace = true
 image.workspace = true
 libcrux-kem.workspace = true
+memmap2.workspace = true
 nokhwa.workspace = true
 openh264.workspace = true
 openh264-sys2.workspace = true

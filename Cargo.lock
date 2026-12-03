@@ -786,6 +786,7 @@ dependencies = [
  "image",
  "libcrux-kem",
  "lzma-rust2",
+ "memmap2",
  "nokhwa",
  "openh264",
  "openh264-sys2",

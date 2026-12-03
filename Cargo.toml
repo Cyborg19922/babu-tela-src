@@ -69,6 +69,9 @@ rand_core = "0.10.1"
 ring = "0.17.14"
 # The installer's payload: LZMA2 in an .xz stream, in pure Rust.
 lzma-rust2 = "0.23.0"
+# Windows' font files, mapped rather than copied into the app's memory
+# (already in the build through tract and Arti).
+memmap2 = "0.9.11"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # The camera, through Media Foundation.
 nokhwa = { version = "0.10.11", features = ["input-msmf"] }

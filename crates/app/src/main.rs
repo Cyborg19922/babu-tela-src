@@ -276,6 +276,10 @@ fn window_icon() -> Option<egui::IconData> {
 ///   few MB, and the rest of a block sat committed in the process (180 MB
 ///   of private memory). `BABUTELA_TESTE_GPU=desempenho` keeps it, to
 ///   compare.
+/// - On Direct3D 12, wgpu makes room up front for `max_non_sampler_bindings`
+///   views at once, in one descriptor heap the driver keeps in the app's
+///   memory: a million by default, 32 bytes each on NVIDIA. egui takes one
+///   per texture it has, so [`VIEWS`] is plenty.
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu::{Backends, DeviceDescriptor, MemoryHints};
@@ -291,9 +295,12 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         setup.instance_descriptor.backends = Backends::DX12;
     }
     let base = setup.device_descriptor.clone();
-    setup.device_descriptor = Arc::new(move |adapter| DeviceDescriptor {
-        memory_hints: hints.clone(),
-        ..base(adapter)
+    setup.device_descriptor = Arc::new(move |adapter| {
+        let mut descriptor: DeviceDescriptor = base(adapter);
+        descriptor.memory_hints = hints.clone();
+        let limits = &mut descriptor.required_limits;
+        limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(VIEWS);
+        descriptor
     });
     // The surface stays at egui's two frames in flight: one (its "low
     // latency" setting) measured the same glass-to-glass (11 to 12 ms) and
@@ -303,6 +310,12 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         ..Default::default()
     }
 }
+
+/// How many textures and buffers egui's device can have bound at once on
+/// Direct3D 12 (`wgpu_options`): 2 MB of descriptors on NVIDIA, where
+/// wgpu's default of a million took 31 MB. egui binds one per texture it
+/// keeps, and the app keeps far fewer textures than this.
+const VIEWS: u32 = 65_536;
 
 /// Whether Direct3D 12 sees a GPU that is not Windows' software one (old
 /// GPUs and drivers have none; wgpu then picks between Vulkan and OpenGL).
