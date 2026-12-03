@@ -104,7 +104,7 @@ Para testar uma conversa, use a sessão de teste em `PROSA_SMOKE_TOKEN` e indiqu
 
 | Área | Exemplos de passos |
 | --- | --- |
-| Interface | `hover:engrenagem:geral`, `click:400:300`, `keys:texto`, `enter`, `open:licencas` |
+| Interface | `hover:engrenagem:geral`, `click:400:300`, `keys:texto`, `enter`, `open:licencas`, `abrir-link:https://exemplo.com` |
 | Emoji | `pop:emoji`, `wait-emoji:30`, `emoji-search:coração`, `emoji-tone:2`, `pop:react` |
 | Chamada e slides | `tela-cheia:on`, `apresentar:C:\dados\aula.pdf`, `slide:2`, `tecla:PageDown`, `apresentar:fim` |
 | Anotações | `anotar:ana`, `ferramenta:rect`, `cor:3`, `arrastar:anotacao`, `desfazer`, `limpar:meus` |

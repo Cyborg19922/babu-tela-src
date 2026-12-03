@@ -1143,6 +1143,15 @@ impl Smoke {
                 }
                 return Duration::from_secs(2);
             }
+            // abrir-link:<address>: opens it in the browser as a click on a
+            // link in a message does, noting the moment (`link:<n>` in the
+            // marks) for a test to time how soon the browser has it.
+            ("abrir-link", url) => {
+                let n = self.marks.keys().filter(|k| k.starts_with("link:")).count();
+                self.marks
+                    .insert(format!("link:{n}"), json!(crate::probe::wall_ms()));
+                crate::ui::chat::open_external(url.to_owned());
+            }
             // copiar-imagem:<n>: "Copiar imagem" on the n-th attachment of
             // the newest message (see wait-copiado).
             ("copiar-imagem", n) => match newest_attachment(core, n) {

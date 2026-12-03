@@ -32,7 +32,6 @@ hex.workspace = true
 image.workspace = true
 libcrux-kem.workspace = true
 nokhwa.workspace = true
-open.workspace = true
 openh264.workspace = true
 openh264-sys2.workspace = true
 opus.workspace = true

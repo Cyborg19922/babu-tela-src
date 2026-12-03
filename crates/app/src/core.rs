@@ -860,7 +860,7 @@ fn reveal(path: PathBuf, folder: bool) {
                 .spawn()
                 .map(drop)
         } else {
-            open::that(&path)
+            crate::winsys::shell_open(&path)
         };
         if let Err(e) = opened {
             crate::logln!("baixados: não abri {}: {e}", path.display());

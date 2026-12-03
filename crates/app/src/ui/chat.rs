@@ -197,12 +197,15 @@ pub(super) fn image_menu(ui: &mut Ui, core: &Core, mid: i64, index: usize, acts:
     }
 }
 
-/// Opens a web address or a file from the server in the browser.
+/// Opens a web address or a file from the server in the browser, from a
+/// thread of its own (the window goes on meanwhile).
 pub fn open_external(url: String) {
     let lower = url.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         std::thread::spawn(move || {
-            let _ = open::that(url);
+            if let Err(e) = crate::winsys::shell_open(&url) {
+                crate::logln!("link: o navegador não abriu: {e}");
+            }
         });
     }
 }

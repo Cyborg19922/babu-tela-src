@@ -523,10 +523,19 @@ impl Core {
             let _ = tokio::fs::create_dir_all(&dir).await;
             let path = dir.join(name);
             match api.save_to(&a.url, &path, None).await {
-                Ok(()) => match open::that_detached(&path) {
-                    Ok(()) => Msg::Toast(String::new()),
-                    Err(e) => Msg::Toast(crate::tf!("core.open_failed", name = a.name, e = e)),
-                },
+                Ok(()) => {
+                    // Windows takes a moment to hand it over: not on the
+                    // runtime's own threads.
+                    let opened = tokio::task::spawn_blocking(move || {
+                        crate::winsys::shell_open(&path).map_err(|e| e.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                    match opened {
+                        Ok(()) => Msg::Toast(String::new()),
+                        Err(e) => Msg::Toast(crate::tf!("core.open_failed", name = a.name, e = e)),
+                    }
+                }
                 Err(e) => Msg::Toast(crate::tf!("core.download_failed", name = a.name, e = e)),
             }
         });
