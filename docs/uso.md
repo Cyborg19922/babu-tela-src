@@ -69,6 +69,10 @@ Numa conexão direta, a velocidade depende do upload de quem envia e do download
 
 Para usar uma imagem da conversa em outro programa, passe o mouse sobre ela e clique no botão de copiar, ou clique nela com o botão direito e escolha **Copiar imagem**. O app coloca a imagem decifrada na área de transferência do Windows, com a transparência, pronta para colar com Ctrl+V. [Área de transferência](../crates/app/src/clip.rs)
 
+Para uma mensagem de voz, clique no microfone no fim da caixa de mensagem. A gravação começa na hora, com o tempo e o som aparecendo enquanto você fala. O quadrado para a gravação, para você ouvir antes de enviar, e um clique no desenho do som toca a partir daquele ponto. A seta envia, mesmo com a gravação ainda em andamento, e a lixeira descarta. Uma gravação vai sozinha numa mensagem, como resposta quando você está respondendo a alguém, e o texto que estava na caixa continua lá. O som do microfone passa pela supressão de ruído escolhida em **Voz e vídeo** e pelo ganho automático, como numa chamada. Uma gravação dura de 1 segundo a 15 minutos. No limite, ela para sozinha e espera o envio. Durante uma chamada não dá para gravar, porque o microfone está com ela. Se você mudar de conversa ou entrar numa chamada enquanto grava, a gravação para e fica esperando na conversa em que começou.
+
+A mensagem de voz vai como um anexo de áudio Ogg Opus, mono, a 32 kb/s, com a duração e o desenho do som dentro da mensagem cifrada. Na conversa, ela aparece com o botão de tocar, o desenho do som, que se preenche conforme toca, a duração e o download. Versões anteriores do app a mostram como um anexo de áudio comum. [Gravação](../crates/app/src/voice/memo.rs) · [Na caixa de mensagem](../crates/app/src/core/memo.rs) · [Na tela](../crates/app/src/ui/memo.rs)
+
 Os anexos de áudio tocam na conversa enquanto chegam e são decifrados em memória. O vídeo cifrado é baixado e decifrado em uma pasta temporária para o Media Foundation do Windows. O app apaga essa cópia ao fechar o player. O suporte a formatos de vídeo depende dos codecs instalados. [Transferência direta](../crates/app/src/direct) · [Uploads no Worker](../crates/worker/src/files.rs) · [Reprodução de mídia](../crates/app/src/media)
 
 ## Chamar, compartilhar e apresentar
@@ -103,7 +107,7 @@ As ferramentas ficam em `%USERPROFILE%\.babutela\yt-dlp`. O app confere o SHA-25
 | `%APPDATA%\Prosa` | Configurações (`settings.json`), preferências (`prefs.json`), sessão protegida (`session.bin`), chaves e registro de identidades por conta. O nome da pasta vem da versão antiga do app. |
 | `%APPDATA%\Prosa\cache` e `%APPDATA%\Prosa\tor` | Imagens em cache, arquivos de emoji e, ao usar Tor, dados locais do Arti. O cache conserva as imagens cifradas como vieram do servidor. |
 | `%LOCALAPPDATA%\Prosa\direto` | Índice dos arquivos compartilhados por este PC, dos downloads diretos e de seu progresso, e as medidas de cada transferência (`medidas.log`, até 512 KB, mais uma cópia anterior). |
-| `%LOCALAPPDATA%\Prosa\colados` | Imagens coladas com Ctrl+V à espera do envio. O app apaga cada uma quando a mensagem chega ao servidor ou quando o anexo é retirado. Uma imagem colada e enviada direto fica disponível por 30 dias. Depois desse prazo, o app apaga as que sobraram. |
+| `%LOCALAPPDATA%\Prosa\colados` | Imagens coladas com Ctrl+V e mensagens de voz gravadas, sem cifra, à espera do envio. O app apaga cada uma quando a mensagem chega ao servidor, quando o anexo é retirado ou quando a gravação é descartada. Uma imagem colada e enviada direto fica disponível por 30 dias. Depois desse prazo, o app apaga as que sobraram. |
 | `%LOCALAPPDATA%\Prosa\updates` | Instalador preparado para atualização e seu estado de verificação. |
 | `%TEMP%\babutela-arquivos` e `%TEMP%\babutela-midia` | Cópias decifradas de anexos abertos em outros programas e de vídeos em reprodução, respectivamente. |
 

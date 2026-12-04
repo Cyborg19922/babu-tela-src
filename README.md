@@ -1,6 +1,6 @@
 # Babu Tela
 
-Babu Tela é um aplicativo de comunidades para **Windows 10 e 11 (64 bits)**. Você pode conversar por texto, entrar em chamadas de voz e vídeo, compartilhar a tela, apresentar slides, ouvir música com o grupo e organizar o trabalho em quadros de tarefas. Mensagens, anexos e tarefas são cifrados no computador de quem envia. O servidor ainda precisa de alguns metadados para entregar o conteúdo.
+Babu Tela é um aplicativo de comunidades para **Windows 10 e 11 (64 bits)**. Você pode conversar por texto e por mensagens de voz, entrar em chamadas de voz e vídeo, compartilhar a tela, apresentar slides, ouvir música com o grupo e organizar o trabalho em quadros de tarefas. Mensagens, anexos e tarefas são cifrados no computador de quem envia. O servidor ainda precisa de alguns metadados para entregar o conteúdo.
 
 **Para usar**, baixe o instalador, abra o Babu Tela e entre com sua conta do Google. A página de download informa a versão, o tamanho e o SHA-256 do arquivo. [Baixar para Windows](https://invalided33.github.io/babu-tela/)
 
