@@ -5,6 +5,7 @@
 | Fluxo | Caminho | Responsabilidade |
 | --- | --- | --- |
 | Chat e presença | Cliente → Worker → Durable Object `Hub` | O Hub mantém o banco SQLite e as conexões WebSocket. Confere permissões, armazena os envelopes das mensagens e distribui eventos. |
+| Quadro de tarefas | Cliente → Worker → Durable Object `Hub` | O Hub guarda os envelopes das colunas e tarefas com a ordem e a versão de cada um, e as cópias seladas da chave de cada quadro. Uma edição feita sobre uma versão antiga volta com a versão atual, que o app junta à sua antes de enviar de novo. Os apps passam a chave a quem entra e criam outra quando alguém que a tinha sai. |
 | Anexo de uma mensagem | Cliente → Worker → R2 | O Hub autoriza o envio. O Worker recebe as partes cifradas e lê o objeto no R2 sem manter o Hub ocupado durante a transferência. |
 | Chamada | Cliente ↔ cliente, diretamente ou via TURN | O WebSocket entrega a sinalização. Cada par mantém sua conexão WebRTC para voz, vídeo e canais de dados. |
 | Arquivo direto | PC de origem ↔ PC de destino, diretamente ou via TURN | O remetente guarda o original. O destinatário verifica e salva os pedaços. O servidor mantém a mensagem e encaminha a sinalização. |

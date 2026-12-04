@@ -38,6 +38,18 @@ O nome do servidor, no topo da lista de canais, abre o menu do servidor. Quem te
 
 Os silenciamentos, os níveis de notificação e os canais ocultos ficam só neste PC. O apelido e a cor do servidor ficam no servidor, como o nome de exibição. [Menus](../crates/app/src/ui/modals.rs) · [Configurações do servidor](../crates/app/src/ui/server_settings.rs) · [Rotas do servidor](../crates/worker/src/routes.rs)
 
+## Quadros de tarefas
+
+Um quadro de tarefas é um canal do servidor organizado em colunas de cartões, como o Planner num canal do Microsoft Teams. Quem gerencia canais cria um em **Criar canal**, escolhendo o tipo **Tarefas**, ou pelo **+** de uma categoria de quadros. Na primeira abertura, o app de quem pode editar cria a chave do quadro e a coluna **A fazer**.
+
+- **Colunas e cartões.** Cada coluna mostra as tarefas abertas, e as concluídas ficam recolhidas em **Concluídas**, no fim dela. **Adicionar tarefa** põe a nova no alto da coluna e continua aberto para a próxima. **Adicionar nova coluna** cria outra no fim. O botão **⋯** da coluna renomeia, move para os lados ou exclui a coluna com as suas tarefas. Arraste um cartão para mudar a ordem ou a coluna. O círculo do cartão marca a tarefa como concluída, e o botão direito no cartão abre, conclui ou exclui a tarefa.
+- **A tarefa.** Um clique no cartão abre o título, as pessoas atribuídas, os rótulos, a coluna, o progresso (**Não iniciada**, **Em andamento** ou **Concluída**), a prioridade (**Urgente**, **Importante**, **Média** ou **Baixa**), as datas de início e de conclusão, as observações e a lista de verificação. O app salva cada mudança sozinho, 0,8 s depois que você para de digitar. Se outra pessoa muda a mesma tarefa ao mesmo tempo, o app junta as duas mudanças campo a campo. Quando as duas mudam o mesmo campo, fica o valor de quem salvou por último.
+- **Rótulos.** Cada quadro tem 25 rótulos coloridos. Os nomes dados em **Editar os nomes dos rótulos**, dentro de uma tarefa, valem para o quadro inteiro.
+- **Agrupar e filtrar.** **Agrupar por** mostra as tarefas por **Coluna**, **Progresso**, **Prioridade**, **Prazo** ou **Responsável**. Os cartões só se arrastam no agrupamento por coluna. **Atribuídas a mim** deixa só as suas tarefas.
+- **Avisos.** Quando alguém atribui uma tarefa a você, o quadro ganha a marca de não lidas e o app toca o som e mostra a notificação, como numa menção. **Não perturbe** e o nível **Nada** do servidor calam o aviso.
+
+Edita as tarefas quem tem a permissão de enviar no canal, que num quadro se chama **Editar tarefas** em **Editar canal**. Os outros membros que veem o canal só leem o quadro. Quem entra no servidor depois recebe a chave do quadro do app de um membro que já a tem, assim que esse app estiver aberto, e até lá o quadro mostra **Esperando a chave do quadro**. Uma tarefa leva até 255 caracteres no título, 8.000 nas observações, 50 itens na lista e 20 pessoas. Um quadro leva até 200 colunas, 5.000 tarefas e 8 MiB cifrados. Os apps anteriores mostram o quadro como um canal de texto vazio que não aceita mensagens. [Quadro](../crates/app/src/ui/tasks.rs) · [Estado e salvamento](../crates/app/src/core/tasks.rs) · [Rotas do quadro](../crates/worker/src/tasks.rs)
+
 ## Enviar e baixar arquivos
 
 | Modo | Onde os dados ficam | Quando quem enviou pode fechar o app |
