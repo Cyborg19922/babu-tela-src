@@ -462,30 +462,40 @@ fn nav_row_danger(ui: &mut Ui, icon: Icon, text: &str) -> egui::Response {
     resp
 }
 
-/// A part of the open section, on the line under it.
+/// A part of the open section, on the line under it. A name wider than the
+/// menu goes on to the next line ("Notificações na área de trabalho").
 fn part_row(ui: &mut Ui, text: &str, lit: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    // The line, and the text past it, up to a little before the edge.
+    const LINE_X: f32 = 18.0;
+    const TEXT_X: f32 = LINE_X + 16.0;
+    let w = ui.available_width();
+    let galley = ui.painter().layout(
+        text.to_owned(),
+        theme::body(),
+        Color32::PLACEHOLDER,
+        (w - TEXT_X - 8.0).max(40.0),
+    );
+    let h = (galley.size().y + 12.0).max(32.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let x = rect.left() + 18.0;
     ui.painter().vline(
-        x,
+        rect.left() + LINE_X,
         rect.y_range(),
         Stroke::new(
             if lit { 2.0 } else { 1.0 },
             if lit { TEXT() } else { BG4() },
         ),
     );
-    ui.painter().text(
-        pos2(x + 16.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        theme::body(),
-        if lit || resp.hovered() {
-            TEXT()
-        } else {
-            MUTED()
-        },
+    let ink = if lit || resp.hovered() {
+        TEXT()
+    } else {
+        MUTED()
+    };
+    let at = pos2(
+        rect.left() + TEXT_X,
+        rect.center().y - galley.size().y / 2.0,
     );
+    ui.painter().galley(at, galley, ink);
     resp
 }
 

@@ -1100,9 +1100,13 @@ fn bans(ui: &mut Ui, core: &Core, sid: i64, acts: &mut Acts) {
     }
 }
 
-/// A choice among several: a round mark, lit when it is the one.
+/// A choice among several: a round mark, lit when it is the one, and its
+/// name beside it, with what it means under it. A name with nothing under
+/// it (the languages) is level with the mark, in a shorter row.
 pub(super) fn radio_row(ui: &mut Ui, label: &str, hint: &str, on: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let alone = hint.is_empty();
+    let h = if alone { 44.0 } else { 52.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     crate::smoke::target(|| format!("opcao:{label}"), rect);
     let fill = if on {
@@ -1123,20 +1127,27 @@ pub(super) fn radio_row(ui: &mut Ui, label: &str, hint: &str, on: bool) -> bool 
     if on {
         ui.painter().circle_filled(c, 5.0, ACCENT());
     }
+    let label_y = if alone {
+        rect.center().y
+    } else {
+        rect.center().y - 9.0
+    };
     ui.painter().text(
-        pos2(rect.left() + 40.0, rect.center().y - 9.0),
+        pos2(rect.left() + 40.0, label_y),
         Align2::LEFT_CENTER,
         label,
         theme::bold(14.5),
         TEXT(),
     );
-    ui.painter().text(
-        pos2(rect.left() + 40.0, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        hint,
-        theme::small(),
-        MUTED(),
-    );
+    if !alone {
+        ui.painter().text(
+            pos2(rect.left() + 40.0, rect.center().y + 10.0),
+            Align2::LEFT_CENTER,
+            hint,
+            theme::small(),
+            MUTED(),
+        );
+    }
     ui.add_space(2.0);
     resp.clicked()
 }
