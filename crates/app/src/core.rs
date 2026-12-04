@@ -2745,12 +2745,18 @@ impl Core {
             }
             self.toast(text);
         }
+        // Who reads its boards of tasks, before and after (core/tasks.rs).
+        let readers_before = self.server(id).map(Self::readers_print);
+        let readers_after = Self::readers_print(&s);
         match self.servers.iter_mut().find(|x| x.id == id) {
             Some(slot) => *slot = s,
             None => self.servers.push(s),
         }
         self.index_users();
         self.members_check(id);
+        if readers_before.is_some_and(|b| b != readers_after) {
+            self.board_readers_changed(id);
+        }
         // In now, after asking with a signed invite: its owner.
         if let Some((secret, inv)) = self.asked_with.remove(&id) {
             self.invite_owner(id, secret, inv, false);

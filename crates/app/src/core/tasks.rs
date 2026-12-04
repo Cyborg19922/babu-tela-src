@@ -1480,6 +1480,67 @@ impl Core {
         }
     }
 
+    /// What decides who reads the boards of server `s`: its members and
+    /// their roles, what each role may do, and each board's overrides.
+    pub(super) fn readers_print(s: &Server) -> Vec<i64> {
+        let mut out = Vec::new();
+        let mut members: Vec<&User> = s.members.iter().collect();
+        members.sort_by_key(|m| m.id);
+        for m in members {
+            let mut roles = m.roles.clone();
+            roles.sort_unstable();
+            out.push(m.id);
+            out.extend(roles);
+            out.push(-1);
+        }
+        let mut roles: Vec<(i64, i64)> = s.roles.iter().map(|r| (r.id, r.perms)).collect();
+        roles.sort_unstable();
+        for (id, perms) in roles {
+            out.extend([id, perms]);
+        }
+        out.push(-2);
+        for c in s.channels.iter().filter(|c| c.is_tasks()) {
+            let mut ovs: Vec<(i64, i64, i64)> = c
+                .overrides
+                .iter()
+                .map(|o| (o.role_id, o.allow, o.deny))
+                .collect();
+            ovs.sort_unstable();
+            out.push(c.id);
+            for (r, a, d) in ovs {
+                out.extend([r, a, d]);
+            }
+            out.push(-3);
+        }
+        out
+    }
+
+    /// Who reads the boards of server `sid` may have changed (someone
+    /// left, a role or an override changed): they load again, the one on
+    /// screen now, so the key goes to those who read it and a new one is
+    /// made once someone who had it no longer does.
+    pub(super) fn board_readers_changed(&mut self, sid: i64) {
+        let Some(s) = self.server(sid) else {
+            return;
+        };
+        let here: HashSet<i64> = s
+            .channels
+            .iter()
+            .filter(|c| c.is_tasks())
+            .map(|c| c.id)
+            .collect();
+        for b in self.boards.values_mut() {
+            if here.contains(&b.cid) {
+                b.stale = true;
+            }
+        }
+        if let Some(cid) = self.view.channel().filter(|c| here.contains(c))
+            && self.boards.get(&cid).is_some_and(|b| b.loaded)
+        {
+            self.load_board(cid);
+        }
+    }
+
     /// The boards of channels that went (deleted, or no longer mine to
     /// see) go too, with what they showed.
     pub(super) fn forget_lost_boards(&mut self) {
