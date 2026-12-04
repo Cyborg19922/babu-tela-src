@@ -1469,6 +1469,41 @@ impl Smoke {
                     self.misses.push(at.to_owned());
                 }
             },
+            // arrastar-para:<from>><to> drags what is at one target and
+            // lets it go over the top of another (a card before another
+            // card: `tarefa:Um>tarefa:Dois`).
+            ("arrastar-para", rest) => {
+                let ends = rest
+                    .split_once('>')
+                    .and_then(|(a, b)| Some((target_rect(a)?, target_rect(b)?)));
+                match ends {
+                    Some((a, b)) => {
+                        let from = a.center();
+                        let to = b.lerp_inside(egui::vec2(0.5, 0.2));
+                        self.input.push_back(vec![egui::Event::PointerMoved(from)]);
+                        self.input.push_back(vec![egui::Event::PointerButton {
+                            pos: from,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: egui::Modifiers::NONE,
+                        }]);
+                        for k in 1..=20 {
+                            let p = from + (to - from) * (k as f32 / 20.0);
+                            self.input.push_back(vec![egui::Event::PointerMoved(p)]);
+                        }
+                        self.input.push_back(vec![egui::Event::PointerButton {
+                            pos: to,
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }]);
+                    }
+                    None => {
+                        crate::logln!("smoke: \"{rest}\" não está na tela");
+                        self.misses.push(step.to_owned());
+                    }
+                }
+            }
             // A click on one of the app's notifications, handed over the way
             // Windows does it (through the activator's COM class):
             // activate:home, activate:first-server, or activate:<a view as
