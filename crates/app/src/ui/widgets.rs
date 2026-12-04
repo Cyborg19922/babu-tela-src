@@ -257,6 +257,7 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
     let font = theme::body();
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ACCENT());
     let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    crate::smoke::target(|| format!("link:{text}"), rect);
     let hovered = resp.hovered();
     ui.painter().galley(rect.min, galley, ACCENT());
     if hovered {

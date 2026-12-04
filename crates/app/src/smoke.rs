@@ -118,6 +118,9 @@ pub struct Smoke {
     clicked: Arc<Mutex<Option<String>>>,
     /// What Windows kept of a test notification (its launch), or why not.
     toast_history: Arc<Mutex<Option<serde_json::Value>>>,
+    /// What the notification center held of this app at the last
+    /// `central` step, or why it could not be read.
+    center: Arc<Mutex<Option<serde_json::Value>>>,
     /// The call as it was at the `note` steps, by label.
     notes: serde_json::Map<String, serde_json::Value>,
     /// Since when a step that waits (`holds`) has been holding the run.
@@ -181,6 +184,7 @@ impl Smoke {
                 .filter(|s| !s.is_empty()),
             clicked: Arc::new(Mutex::new(None)),
             toast_history: Arc::new(Mutex::new(None)),
+            center: Arc::new(Mutex::new(None)),
             notes: serde_json::Map::new(),
             holding: None,
             marks: serde_json::Map::new(),
@@ -1544,6 +1548,49 @@ impl Smoke {
                 });
                 return Duration::from_secs(4);
             }
+            // central: what the notification center holds of this app (as
+            // "central" in the report): each one's title, text and what a
+            // click hands back. central:clicar then clicks the newest as
+            // Windows would (through the activator); central:limpar empties
+            // it (only for a build being tested, never the installed one's).
+            ("central", what) => {
+                let slot = self.center.clone();
+                let clicked = self.clicked.clone();
+                let what = what.to_owned();
+                std::thread::spawn(move || {
+                    let mut report = match crate::notify::center() {
+                        Ok((kept, setting)) => json!({
+                            "setting": setting,
+                            "kept": kept.iter().map(|k| json!({
+                                "title": k.title, "text": k.text, "launch": k.launch,
+                            })).collect::<Vec<_>>(),
+                        }),
+                        Err(e) => json!({ "error": e }),
+                    };
+                    match what.as_str() {
+                        "clicar" => {
+                            let newest = report["kept"]
+                                .as_array()
+                                .and_then(|k| k.last())
+                                .and_then(|k| k["launch"].as_str().map(str::to_owned));
+                            let result = match newest {
+                                Some(launch) => crate::notify::click_like_windows(&launch)
+                                    .map_or_else(|e| e, |()| "ok".to_owned()),
+                                None => "nenhuma notificação".to_owned(),
+                            };
+                            *clicked.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+                        }
+                        "limpar" => {
+                            report["cleared"] = json!(
+                                crate::notify::clear_center().map_or_else(|e| e, |()| "ok".into())
+                            );
+                        }
+                        _ => {}
+                    }
+                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
+                });
+                return Duration::from_secs(2);
+            }
             // note:<label> keeps how the call is now, for a report of a
             // call whose people leave before the end.
             ("note", label) => {
@@ -1581,6 +1628,20 @@ impl Smoke {
                         }),
                     }),
                 );
+                // Apart: the one above is near the macro's limit.
+                if let Some(note) = self.notes.get_mut(label) {
+                    note["view"] = json!(core.view);
+                    note["unread"] = json!(
+                        core.unread
+                            .iter()
+                            .map(|(cid, u)| (cid.to_string(), json!({ "n": u.n, "hot": u.hot })))
+                            .collect::<serde_json::Map<_, _>>()
+                    );
+                    note["board"] = board_on_screen(core).map_or(serde_json::Value::Null, |cid| {
+                        crate::ui::tasks::report(core, cid)
+                    });
+                    note["modalKind"] = json!(core.modal.as_ref().map(modal_name));
+                }
             }
             // Closes the floating menu or picker that is open.
             ("pop", "close") => core.pop = None,
@@ -2045,6 +2106,13 @@ impl Smoke {
             .hwnd()
             .map_or(serde_json::Value::Null, crate::winsys::geometry);
         report["noise"] = core.voice.noise_report();
+        // This app's notifications in Windows' center, at the last `central`.
+        report["central"] = self
+            .center
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default();
         // The voice message being recorded or waiting to go (core/memo.rs).
         report["memo"] = core.memo_report();
         report["music"] = self.music_report(core);

@@ -1598,12 +1598,13 @@ fn labels(
                 toggle = Some(i);
             }
         }
-        if edit
-            && widgets::icon_button(ui, Icon::Tag, 28.0, Ib::Normal, t!("tasks.add_label"))
-                .clicked()
-        {
-            d.labels = !d.labels;
-            d.naming = false;
+        if edit {
+            let r = widgets::icon_button(ui, Icon::Tag, 28.0, Ib::Normal, t!("tasks.add_label"));
+            crate::smoke::target(|| "rotulos".to_owned(), r.rect);
+            if r.clicked() {
+                d.labels = !d.labels;
+                d.naming = false;
+            }
         }
     });
     if d.labels && edit {
@@ -1624,13 +1625,14 @@ fn labels(
                                     ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                                 ui.painter().circle_filled(r.center(), 7.0, c);
                                 let hint = label_name(&[], i as u8);
-                                ui.add(
+                                let r = ui.add(
                                     TextEdit::singleline(name)
                                         .char_limit(sealed::LABEL_NAME_MAX)
                                         .desired_width(260.0)
                                         .hint_text(egui::RichText::new(hint).color(FAINT()))
                                         .background_color(BG0()),
                                 );
+                                crate::smoke::target(|| format!("nome-rotulo:{i}"), r.rect);
                                 ui.end_row();
                             }
                         });
@@ -1659,7 +1661,9 @@ fn labels(
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for i in 0..sealed::LABELS as u8 {
                         let on = d.draft.l.contains(&i);
-                        if chip(ui, &label_name(names, i), label_color(i), on).clicked() {
+                        let r = chip(ui, &label_name(names, i), label_color(i), on);
+                        crate::smoke::target(|| format!("rotulo:{i}"), r.rect);
+                        if r.clicked() {
                             toggle = Some(i);
                         }
                     }
@@ -1871,7 +1875,9 @@ fn calendar(ui: &mut Ui, d: &mut TaskDialog) {
         .show(ui, |ui| {
             let cell = vec2(40.0, 30.0);
             ui.horizontal(|ui| {
-                if widgets::icon_button(ui, Icon::Left, 28.0, Ib::Bare, "").clicked()
+                let back = widgets::icon_button(ui, Icon::Left, 28.0, Ib::Bare, "");
+                crate::smoke::target(|| "mes:anterior".to_owned(), back.rect);
+                if back.clicked()
                     && let Some(m) = month.checked_sub_months(chrono::Months::new(1))
                 {
                     shown = m;
@@ -1886,7 +1892,9 @@ fn calendar(ui: &mut Ui, d: &mut TaskDialog) {
                         .font(theme::bold(14.0))
                         .color(TEXT()),
                 );
-                if widgets::icon_button(ui, Icon::Right, 28.0, Ib::Bare, "").clicked()
+                let next = widgets::icon_button(ui, Icon::Right, 28.0, Ib::Bare, "");
+                crate::smoke::target(|| "mes:seguinte".to_owned(), next.rect);
+                if next.clicked()
                     && let Some(m) = month.checked_add_months(chrono::Months::new(1))
                 {
                     shown = m;
