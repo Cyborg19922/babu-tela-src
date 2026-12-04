@@ -921,6 +921,8 @@
   "tasks.delete_task": "Delete task",
   "tasks.delete_task_body": "The task “{name}” will be deleted for everyone.",
   "tasks.deleted": "This task was deleted.",
+  "tasks.created": "Created by {name} · {when}",
+  "tasks.updated": "Changed by {name} · {when}",
   "tasks.assigned_you": "Assigned you: {task}",
   "tasks.in_column": "In column {column}",
   "tasks.assigned": "Assigned to",

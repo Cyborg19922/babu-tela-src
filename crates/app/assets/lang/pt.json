@@ -921,6 +921,8 @@
   "tasks.delete_task": "Excluir tarefa",
   "tasks.delete_task_body": "A tarefa “{name}” vai ser excluída para todos.",
   "tasks.deleted": "Essa tarefa foi excluída.",
+  "tasks.created": "Criada por {name} · {when}",
+  "tasks.updated": "Alterada por {name} · {when}",
   "tasks.assigned_you": "Atribuiu a você: {task}",
   "tasks.in_column": "Na coluna {column}",
   "tasks.assigned": "Atribuída a",
