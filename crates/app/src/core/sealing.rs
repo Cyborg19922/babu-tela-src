@@ -45,6 +45,16 @@ impl Core {
                 for sid in ids {
                     self.members_check(sid);
                 }
+                // A board of tasks on screen waited for these keys, and
+                // others' boards for their key to be passed on.
+                if let Some(cid) = self
+                    .current_channel()
+                    .filter(|(_, c)| c.is_tasks())
+                    .map(|(_, c)| c.id)
+                {
+                    self.load_board(cid);
+                }
+                self.share_queued();
             }
             State::NeedsDevice => {
                 self.ask_for_keys();
@@ -181,6 +191,8 @@ impl Core {
         for m in expiring {
             self.schedule_expiry(&m);
         }
+        // The boards' items that waited on the same (core/tasks.rs).
+        self.reopen_boards();
         need.record |= self.e2e.record_behind();
         self.fetch_keys(need);
     }

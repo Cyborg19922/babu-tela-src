@@ -474,6 +474,24 @@ impl Smoke {
                 .any(|s| matches!(s, crate::core::Saved::Going(_)));
             return self.hold_while(secs, 60, going);
         }
+        // wait-quadro:<seconds>: the board of tasks on screen came, and
+        // nothing of mine on it is still on its way.
+        if let Some(secs) = step.strip_prefix("wait-quadro:") {
+            let settled = board_on_screen(core)
+                .and_then(|cid| core.boards.get(&cid))
+                .is_some_and(|b| b.loaded && !b.loading && b.local.is_empty());
+            return self.hold_while(secs, 30, !settled);
+        }
+        // wait-tarefa:<title>:<seconds>: a task with that title is on the
+        // board on screen (someone else's, say), opened.
+        if let Some(rest) = step.strip_prefix("wait-tarefa:") {
+            let (title, secs) = rest.rsplit_once(':').unwrap_or((rest, "30"));
+            let there = board_on_screen(core)
+                .and_then(|cid| core.boards.get(&cid))
+                .and_then(|b| crate::ui::tasks::find_task(b, title))
+                .is_some();
+            return self.hold_while(secs, 30, !there);
+        }
         let Some(secs) = step.strip_prefix("wait-sent:") else {
             return false;
         };
@@ -534,7 +552,7 @@ impl Smoke {
                 let target = core.current_server().and_then(|s| {
                     s.channels
                         .iter()
-                        .find(|c| !c.is_voice())
+                        .find(|c| c.has_messages())
                         .map(|c| (s.id, c.id))
                 });
                 if let Some((server, channel)) = target {
@@ -891,7 +909,7 @@ impl Smoke {
             (
                 "wait-sent" | "burst" | "until" | "wait-anims" | "wait-emoji" | "wait-direto-msg"
                 | "wait-direto-pct" | "wait-direto" | "wait-servido" | "wait-salvo" | "wait-musica"
-                | "wait-colado" | "wait-copiado" | "wait-slides",
+                | "wait-colado" | "wait-copiado" | "wait-slides" | "wait-quadro" | "wait-tarefa",
                 _,
             ) => {}
             // direto:on|off: the composer's "Enviar direto", for the files
@@ -1692,9 +1710,169 @@ impl Smoke {
                 }
             }
             ("wait", ms) => return Duration::from_millis(ms.parse().unwrap_or(1000)),
+            // The boards of tasks (core/tasks.rs): go:tasks opens the
+            // server's first; criar-quadro:<name> makes one.
+            ("go", "tasks") => {
+                let target = core.current_server().and_then(|s| {
+                    s.channels
+                        .iter()
+                        .find(|c| c.is_tasks())
+                        .map(|c| (s.id, c.id))
+                });
+                match target {
+                    Some((server, channel)) => core.go_to(View::Server {
+                        server,
+                        channel: Some(channel),
+                    }),
+                    None => self.misses.push(step.to_owned()),
+                }
+            }
+            ("criar-quadro", name) => {
+                if let Some(sid) = core.view.server() {
+                    core.call(
+                        Req::post(format!("/servers/{sid}/channels"))
+                            .with(json!({ "type": "tasks", "name": name })),
+                        Then::Nothing,
+                        ErrTo::Toast,
+                    );
+                }
+                return Duration::from_secs(3);
+            }
+            (
+                "nova-coluna" | "nova-tarefa" | "abrir-tarefa" | "concluir-tarefa" | "atribuir"
+                | "prazo" | "rotulo" | "item" | "mover-tarefa" | "excluir-tarefa" | "agrupar"
+                | "minhas-tarefas" | "mostrar-concluidas" | "notas",
+                arg,
+            ) => {
+                if !self.board_step(core, verb, arg) {
+                    self.misses.push(step.to_owned());
+                }
+                return Duration::from_secs(2);
+            }
             _ => crate::logln!("smoke: passo desconhecido: {step}"),
         }
         Duration::ZERO
+    }
+
+    /// A step on the board of tasks on screen (`act`): false when what it
+    /// names is not there.
+    ///
+    /// - nova-coluna:<name>; nova-tarefa:<column>:<title>
+    /// - abrir-tarefa:<title> (its window); concluir-tarefa:<title> (its
+    ///   circle); excluir-tarefa:<title>
+    /// - atribuir:<title>:<user name>; prazo:<title>:<YYYY-MM-DD>;
+    ///   rotulo:<title>:<0 to 24>; item:<title>:<text> (to its checklist);
+    ///   notas:<title>:<text>; mover-tarefa:<title>:<column>
+    /// - agrupar:<coluna|progresso|prioridade|prazo|responsavel>;
+    ///   minhas-tarefas:on|off; mostrar-concluidas:<column>
+    fn board_step(&mut self, core: &mut Core, verb: &str, arg: &str) -> bool {
+        use crate::ui::tasks::{find_bucket, find_task};
+        let Some(cid) = board_on_screen(core) else {
+            return false;
+        };
+        let Some(b) = core.boards.get(&cid) else {
+            return false;
+        };
+        let (a, rest) = arg.split_once(':').unwrap_or((arg, ""));
+        match verb {
+            "nova-coluna" => {
+                core.new_bucket(cid, arg);
+                return true;
+            }
+            "nova-tarefa" => {
+                let Some(bucket) = find_bucket(b, a) else {
+                    return false;
+                };
+                core.new_task(cid, &bucket, rest);
+                return true;
+            }
+            "agrupar" => {
+                let Some(g) = crate::core::tasks::Group::ALL
+                    .into_iter()
+                    .find(|g| g.key() == arg)
+                else {
+                    return false;
+                };
+                if let Some(b) = core.boards.get_mut(&cid) {
+                    b.ui.group = g;
+                }
+                return true;
+            }
+            "minhas-tarefas" => {
+                if let Some(b) = core.boards.get_mut(&cid) {
+                    b.ui.mine = arg == "on";
+                }
+                return true;
+            }
+            "mostrar-concluidas" => {
+                let Some(bucket) = find_bucket(b, arg) else {
+                    return false;
+                };
+                if let Some(b) = core.boards.get_mut(&cid) {
+                    b.ui.show_done.insert(bucket);
+                }
+                return true;
+            }
+            _ => {}
+        }
+        let title =
+            if verb == "abrir-tarefa" || verb == "concluir-tarefa" || verb == "excluir-tarefa" {
+                arg
+            } else {
+                a
+            };
+        let Some(iid) = find_task(b, title) else {
+            return false;
+        };
+        let Some(mut body) = b.shown(&iid).cloned() else {
+            return false;
+        };
+        match verb {
+            "abrir-tarefa" => core.open_task(cid, &iid),
+            "concluir-tarefa" => core.toggle_done(cid, &iid),
+            "excluir-tarefa" => core.delete_item(cid, &iid),
+            "mover-tarefa" => {
+                let Some(bucket) = find_bucket(b, rest) else {
+                    return false;
+                };
+                core.place_item(cid, &iid, &bucket, None);
+            }
+            _ => {
+                match verb {
+                    "atribuir" => {
+                        let Some(uid) = core
+                            .users
+                            .values()
+                            .find(|u| u.username == rest)
+                            .map(|u| u.id)
+                        else {
+                            return false;
+                        };
+                        if !body.a.contains(&uid) {
+                            body.a.push(uid);
+                        }
+                    }
+                    "prazo" => body.d = rest.to_owned(),
+                    "rotulo" => {
+                        let Ok(n) = rest.parse::<u8>() else {
+                            return false;
+                        };
+                        if !body.l.contains(&n) {
+                            body.l.push(n);
+                        }
+                    }
+                    "item" => body.c.push(crate::e2e::tasks::Check {
+                        i: crate::e2e::tasks::check_id(),
+                        t: rest.to_owned(),
+                        k: false,
+                    }),
+                    "notas" => body.n = rest.to_owned(),
+                    _ => return false,
+                }
+                core.save_item(cid, &iid, body);
+            }
+        }
+        true
     }
 
     /// Clicks a notification that carries `launch`, from a thread of its
@@ -1877,6 +2055,16 @@ impl Smoke {
                 .map(|s| s.name.clone())
                 .collect::<Vec<_>>()
         );
+        // The board of tasks on screen, as this copy shows it.
+        report["board"] = board_on_screen(core).map_or(serde_json::Value::Null, |cid| {
+            crate::ui::tasks::report(core, cid)
+        });
+        report["unread"] = json!(
+            core.unread
+                .iter()
+                .map(|(cid, u)| (cid.to_string(), json!({ "n": u.n, "hot": u.hot })))
+                .collect::<serde_json::Map<_, _>>()
+        );
         let _ = std::fs::write(
             &self.report,
             serde_json::to_vec_pretty(&report).unwrap_or_default(),
@@ -1964,6 +2152,13 @@ fn newest_attachment(core: &Core, n: &str) -> Option<crate::model::Attachment> {
         .cloned()
 }
 
+/// The board of tasks on screen, if that is what is.
+fn board_on_screen(core: &Core) -> Option<i64> {
+    core.current_channel()
+        .filter(|(_, c)| c.is_tasks())
+        .map(|(_, c)| c.id)
+}
+
 /// Which dialog is open, for the report (`new-channel-quick` is the one of
 /// a category's "+").
 fn modal_name(m: &Modal) -> &'static str {
@@ -1989,6 +2184,7 @@ fn modal_name(m: &Modal) -> &'static str {
         Modal::NewDevice => "new-device",
         Modal::Security { .. } => "security",
         Modal::Music { .. } => "music",
+        Modal::Task(_) => "task",
     }
 }
 
@@ -2002,7 +2198,7 @@ fn launch_for(core: &Core, target: &str) -> String {
             .first()
             .map_or(View::None, |s| View::Server {
                 server: s.id,
-                channel: s.channels.iter().find(|c| !c.is_voice()).map(|c| c.id),
+                channel: s.channels.iter().find(|c| c.has_messages()).map(|c| c.id),
             })
             .to_launch(),
         other => other.to_owned(),

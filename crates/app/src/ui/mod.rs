@@ -21,6 +21,7 @@ mod settings;
 pub mod sidebar;
 mod slides;
 pub mod stage;
+pub mod tasks;
 pub mod widgets;
 
 use egui::{
@@ -172,6 +173,8 @@ fn app(ui: &mut Ui, core: &mut Core, acts: &mut Acts) {
             } else if let Some((_, c)) = core.current_channel() {
                 if c.is_voice() {
                     stage::draw(ui, core, acts);
+                } else if c.is_tasks() {
+                    tasks::draw(ui, core, acts);
                 } else {
                     chat::draw(ui, core, acts);
                 }

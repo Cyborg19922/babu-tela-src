@@ -722,7 +722,7 @@ fn composer_on_screen(core: &Core) -> Option<Id> {
     let cid = core.view.channel()?;
     let may_send = match (core.current_dm(), core.current_channel()) {
         (Some(d), _) => !core.blocks.contains(&d.user.id),
-        (None, Some((_, c))) => !c.is_voice() && c.can(P_SEND),
+        (None, Some((_, c))) => c.has_messages() && c.can(P_SEND),
         _ => false,
     };
     may_send.then(|| composer_id(cid))

@@ -134,6 +134,9 @@ pub enum ChannelKind {
     Text,
     Voice,
     Dm,
+    /// A board of tasks ("Tarefas", e2e/tasks.rs): columns of tasks
+    /// instead of messages.
+    Tasks,
 }
 
 impl From<String> for ChannelKind {
@@ -141,6 +144,7 @@ impl From<String> for ChannelKind {
         match s.as_str() {
             "voice" => ChannelKind::Voice,
             "dm" => ChannelKind::Dm,
+            "tasks" => ChannelKind::Tasks,
             _ => ChannelKind::Text,
         }
     }
@@ -158,6 +162,7 @@ impl ChannelKind {
             ChannelKind::Text => "text",
             ChannelKind::Voice => "voice",
             ChannelKind::Dm => "dm",
+            ChannelKind::Tasks => "tasks",
         }
     }
 }
@@ -394,6 +399,15 @@ impl Channel {
 
     pub fn is_voice(&self) -> bool {
         self.kind == ChannelKind::Voice
+    }
+
+    pub fn is_tasks(&self) -> bool {
+        self.kind == ChannelKind::Tasks
+    }
+
+    /// Whether it is a conversation (a call and a board of tasks are not).
+    pub fn has_messages(&self) -> bool {
+        !self.is_voice() && !self.is_tasks()
     }
 }
 

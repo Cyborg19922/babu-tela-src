@@ -279,6 +279,29 @@ const ICONS: &[(&str, &str)] = &[
         "user-plus",
         r#"<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6"/><path d="M23 11h-6"/>"#,
     ),
+    // The boards of tasks: a channel of them (a clipboard with a tick),
+    // the dates, a done item, the checklist, the labels and a card's menu.
+    (
+        "tasks",
+        r#"<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>"#,
+    ),
+    (
+        "calendar",
+        r#"<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>"#,
+    ),
+    ("check", r#"<path d="M20 6 9 17l-5-5"/>"#),
+    (
+        "list-checks",
+        r#"<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>"#,
+    ),
+    (
+        "tag",
+        r##"<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="#fff"/>"##,
+    ),
+    (
+        "more",
+        r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#,
+    ),
 ];
 
 /// The title bar's three buttons: a 12 box and a thin stroke, as they were.

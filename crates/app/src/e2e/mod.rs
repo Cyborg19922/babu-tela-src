@@ -21,6 +21,9 @@
 //! - record.rs: this PC's copy of the public record of keys (and of the
 //!   app's versions), which no key gets past unlisted, and which the apps
 //!   compare among themselves.
+//! - tasks.rs: the boards of tasks, each with a key of its own that the
+//!   readers pass on to each other, and their columns and tasks sealed
+//!   with it.
 //!
 //! What the server still sees is in README.md ("Privacidade").
 
@@ -35,6 +38,7 @@ pub mod record;
 mod seal;
 pub mod signals;
 mod store;
+pub mod tasks;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

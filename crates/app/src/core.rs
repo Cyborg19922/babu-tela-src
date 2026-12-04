@@ -32,6 +32,7 @@ use crate::sounds::{Cue, Sounds};
 use crate::voice::Voice;
 
 mod sealing;
+pub mod tasks;
 
 /// How long a toast stays up.
 const TOAST_FOR: Duration = Duration::from_secs(4);
@@ -397,6 +398,8 @@ pub enum Modal {
     Music {
         link: String,
     },
+    /// A task of a board, open to see and change (core/tasks.rs).
+    Task(Box<tasks::TaskDialog>),
 }
 
 /// The share picker's tabs.
@@ -448,6 +451,12 @@ pub enum Action {
     CancelDownload(u128),
     /// The app opens again (a setting read at the start: Tor).
     Restart,
+    /// A task, or a column with its tasks, of board `cid` goes (its id,
+    /// the 16 bytes).
+    DeleteTaskItem {
+        cid: i64,
+        iid: [u8; 16],
+    },
 }
 
 /// The sections of a server's settings.
@@ -515,6 +524,16 @@ pub enum PopKind {
     Image {
         mid: i64,
         index: usize,
+    },
+    /// A column of board `cid` (its "…"), or a task's card (a right click
+    /// on it): `iid` is its id, the 16 bytes.
+    Bucket {
+        cid: i64,
+        iid: [u8; 16],
+    },
+    TaskCard {
+        cid: i64,
+        iid: [u8; 16],
     },
 }
 
@@ -616,6 +635,21 @@ pub enum Msg {
     Expire {
         cid: i64,
         id: i64,
+    },
+    /// A board of tasks came, its key set up (core/tasks.rs).
+    Board {
+        cid: i64,
+        result: Result<tasks::Loaded, String>,
+    },
+    /// The key of board `cid` was passed on, or its copies for me taken,
+    /// without loading it.
+    BoardKeys(i64),
+    /// A save of a board's item came back: `seq` is the edit it carried.
+    TaskSaved {
+        cid: i64,
+        iid: String,
+        seq: u64,
+        result: Result<tasks::Saved, String>,
     },
 }
 
@@ -724,6 +758,9 @@ pub enum Then {
     /// My favourite stickers, as the server keeps them now; the list
     /// before the change comes back should it fail.
     Stickers(Vec<String>),
+    /// A move or a deletion on board `cid`: what the server did (its
+    /// failure loads the board again, undoing what showed meanwhile).
+    Board(i64),
 }
 
 /// Where the error of a call goes.
@@ -779,6 +816,17 @@ pub struct Core {
     day_done: i64,
     /// Messages whose time to go is already waited for (`schedule_expiry`).
     expiring: HashSet<i64>,
+    /// The boards of tasks opened, by channel (core/tasks.rs).
+    pub boards: HashMap<i64, tasks::Board>,
+    /// The number of the last edit of an item of a board.
+    task_seq: u64,
+    /// Items of boards waiting for their key or their author's identity,
+    /// to say whether they assign me something; and the boards whose
+    /// keys were asked for them.
+    waiting: Vec<(i64, tasks::Wire)>,
+    keys_asked: HashSet<i64>,
+    /// Boards whose key someone asked for before this PC had its keys.
+    boards_wanted: HashSet<i64>,
 
     pub phase: Phase,
     /// The sign-in with Google under way (the browser is open).
@@ -1201,6 +1249,11 @@ impl Core {
             day_round: 0,
             day_done: i64::MIN,
             expiring: HashSet::new(),
+            boards: HashMap::new(),
+            task_seq: 0,
+            waiting: Vec::new(),
+            keys_asked: HashSet::new(),
+            boards_wanted: HashSet::new(),
             phase: Phase::Waiting { retry: None },
             google: None,
             account: crate::google::Account::default(),
@@ -1338,6 +1391,9 @@ impl Core {
         while let Ok(msg) = self.rx.try_recv() {
             self.handle(msg);
         }
+        // A task's window: what changed on its board, and its edits once
+        // the typing stops (core/tasks.rs).
+        self.tick_task_dialog();
         self.watch_gate();
         self.resend_unconfirmed(false);
         self.media.tick();
@@ -1536,6 +1592,14 @@ impl Core {
                 }
             }
             Msg::Expire { cid, id } => self.expire(cid, id),
+            Msg::Board { cid, result } => self.board_loaded(cid, result),
+            Msg::BoardKeys(cid) => self.board_keys(cid),
+            Msg::TaskSaved {
+                cid,
+                iid,
+                seq,
+                result,
+            } => self.task_saved(cid, iid, seq, result),
         }
     }
 
@@ -1928,6 +1992,11 @@ impl Core {
         self.warned_old.clear();
         self.asked_with.clear();
         self.expiring.clear();
+        // The boards of tasks, opened with this account's keys.
+        self.boards.clear();
+        self.waiting.clear();
+        self.keys_asked.clear();
+        self.boards_wanted.clear();
         self.direct_send = false;
         self.gw.end();
         if let Some(task) = self.gw_task.take() {
@@ -1978,6 +2047,10 @@ impl Core {
                     && let Some(st) = self.msgs.get_mut(&cid)
                 {
                     st.loading = false;
+                }
+                // The board as the server has it, in place of what showed.
+                if let Then::Board(cid) = &then {
+                    self.load_board(*cid);
                 }
                 // The favourite did not change after all.
                 if let Then::Stickers(before) = then {
@@ -2162,6 +2235,7 @@ impl Core {
                     );
                 }
             }
+            Then::Board(cid) => self.board_answer(cid, &value),
         }
     }
 
@@ -2571,6 +2645,10 @@ impl Core {
                 self.voice.leave(true, Cue::Disconnect);
                 self.toast(crate::t!("core.joined_elsewhere"));
             }
+            // The boards of tasks (core/tasks.rs).
+            "TASKS_ITEMS" | "TASKS_PLACE" | "TASKS_DELETE" | "TASKS_KEYS" | "TASKS_KEY_WANTED" => {
+                self.tasks_event(t, d)
+            }
             _ => {}
         }
     }
@@ -2591,6 +2669,11 @@ impl Core {
         self.index_users();
         self.msgs.clear();
         self.typing.clear();
+        // What the boards of tasks showed may be old: each loads again
+        // when it opens (the one on screen, below).
+        for b in self.boards.values_mut() {
+            b.stale = true;
+        }
         let mut v = self.view;
         if let Some(wanted) = self.wanted.take()
             && self.valid_view(wanted)
@@ -2705,6 +2788,7 @@ impl Core {
                 });
             }
         }
+        self.forget_lost_boards();
         self.check_modal();
     }
 
@@ -2720,6 +2804,7 @@ impl Core {
             self.modal = None;
             self.go_to(View::HOME);
         }
+        self.forget_lost_boards();
         self.check_modal();
     }
 
@@ -3205,7 +3290,7 @@ impl Core {
             View::Home { channel: Some(c) } => Some(c),
             View::Server { .. } => self
                 .current_channel()
-                .filter(|(_, c)| !c.is_voice())
+                .filter(|(_, c)| c.has_messages())
                 .map(|(_, c)| c.id),
             _ => None,
         };
@@ -3214,6 +3299,19 @@ impl Core {
             self.set_badge(self.total_hot());
             if !self.msgs.contains_key(&cid) {
                 self.load_messages(cid, None);
+            }
+        }
+        // A board of tasks: what it has now, the first time and after the
+        // connection dropped.
+        let board = self
+            .current_channel()
+            .filter(|(_, c)| c.is_tasks())
+            .map(|(_, c)| c.id);
+        if let Some(cid) = board {
+            self.unread.remove(&cid);
+            self.set_badge(self.total_hot());
+            if self.boards.get(&cid).is_none_or(|b| !b.loaded || b.stale) {
+                self.load_board(cid);
             }
         }
         self.stick_bottom = true;
@@ -3364,11 +3462,14 @@ impl Core {
 
     pub fn open_modal(&mut self, m: Modal) {
         self.pop = None;
+        // A task's window going: what it still had goes too.
+        self.flush_task_dialog();
         self.modal = Some(m);
         self.modal_focus = true;
     }
 
     pub fn close_modal(&mut self) {
+        self.flush_task_dialog();
         self.modal = None;
     }
 
@@ -3469,6 +3570,7 @@ impl Core {
             Some(Modal::ServerSettings { sid, .. })
             | Some(Modal::Requests { sid })
             | Some(Modal::NewChannel { sid, .. }) => self.server(*sid).is_none(),
+            Some(Modal::Task(d)) => !self.channel_exists(d.cid),
             _ => false,
         };
         if gone {
@@ -3539,6 +3641,9 @@ impl Core {
             Action::StopSharing(id) => self.direct.stop_sharing(&format!("{id:032x}")),
             Action::CancelDownload(id) => self.direct.cancel(&format!("{id:032x}")),
             Action::Restart => self.restart(),
+            Action::DeleteTaskItem { cid, iid } => {
+                self.delete_item(cid, &crate::e2e::tasks::id_text(&iid));
+            }
         }
     }
 
@@ -3808,7 +3913,7 @@ impl Core {
             return true;
         }
         self.current_channel()
-            .is_some_and(|(_, c)| !c.is_voice() && c.can(P_ATTACH))
+            .is_some_and(|(_, c)| c.has_messages() && c.can(P_ATTACH))
     }
 
     pub fn add_files(&mut self, paths: Vec<PathBuf>) {

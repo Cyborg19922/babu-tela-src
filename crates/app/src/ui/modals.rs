@@ -27,7 +27,7 @@ const WIDE: f32 = 720.0 - 44.0;
 fn is_wide(m: &Modal) -> bool {
     matches!(
         m,
-        Modal::EditChannel { .. } | Modal::Share { .. } | Modal::Player { .. }
+        Modal::EditChannel { .. } | Modal::Share { .. } | Modal::Player { .. } | Modal::Task(_)
     )
 }
 
@@ -153,6 +153,7 @@ fn body(ui: &mut Ui, core: &mut Core, m: &mut Modal, focus: bool, acts: &mut Act
         }
         Modal::NewDevice => super::security::new_device(ui, core, acts),
         Modal::Security { uid } => super::security::number(ui, core, *uid, acts),
+        Modal::Task(d) => super::tasks::task_dialog(ui, core, d, focus, acts),
         Modal::Confirm {
             title,
             text,
@@ -449,20 +450,7 @@ fn new_channel(
     let server = core.server(sid).map(|s| s.name.clone()).unwrap_or_default();
     widgets::sub(ui, &tf!("modal.in_server", server = server));
     ui.add_space(12.0);
-    let mut k = usize::from(*kind == ChannelKind::Voice);
-    if select(
-        ui,
-        "new-channel-kind",
-        t!("modal.kind_label"),
-        &mut k,
-        &[t!("modal.kind_text"), t!("modal.kind_voice")],
-    ) {
-        *kind = if k == 1 {
-            ChannelKind::Voice
-        } else {
-            ChannelKind::Text
-        };
-    }
+    kind_select(ui, "new-channel-kind", kind);
     let r = widgets::field(ui, t!("modal.channel_name"), name, 100, false);
     if focus {
         r.request_focus();
@@ -507,20 +495,7 @@ fn quick_channel(
     );
     ui.add_space(12.0);
     if mixed {
-        let mut k = usize::from(*kind == ChannelKind::Voice);
-        if select(
-            ui,
-            "quick-channel-kind",
-            t!("modal.kind_label"),
-            &mut k,
-            &[t!("modal.kind_text"), t!("modal.kind_voice")],
-        ) {
-            *kind = if k == 1 {
-                ChannelKind::Voice
-            } else {
-                ChannelKind::Text
-            };
-        }
+        kind_select(ui, "quick-channel-kind", kind);
     }
     let r = widgets::field(ui, t!("modal.channel_name"), name, 100, false);
     if focus {
@@ -559,7 +534,29 @@ pub(super) fn quick_title(mixed: bool, kind: ChannelKind) -> &'static str {
     match (mixed, kind) {
         (true, _) => t!("modal.quick_channel_category"),
         (false, ChannelKind::Voice) => t!("modal.quick_channel_voice"),
+        (false, ChannelKind::Tasks) => t!("modal.quick_channel_tasks"),
         (false, _) => t!("modal.quick_channel_text"),
+    }
+}
+
+/// The kinds a new channel may be, in the order the choice shows them.
+const KINDS: [ChannelKind; 3] = [ChannelKind::Text, ChannelKind::Voice, ChannelKind::Tasks];
+
+/// "Tipo": text, voice or a board of tasks.
+fn kind_select(ui: &mut Ui, id: &'static str, kind: &mut ChannelKind) {
+    let mut k = KINDS.iter().position(|x| x == kind).unwrap_or(0);
+    if select(
+        ui,
+        id,
+        t!("modal.kind_label"),
+        &mut k,
+        &[
+            t!("modal.kind_text"),
+            t!("modal.kind_voice"),
+            t!("modal.kind_tasks"),
+        ],
+    ) {
+        *kind = KINDS[k];
     }
 }
 
@@ -590,11 +587,15 @@ fn edit_channel(
     };
     let Some(c) = s.channel(cid) else { return };
     let voice = c.is_voice();
+    let tasks = c.is_tasks();
+    let messages = c.has_messages();
     widgets::h3(ui, t!("modal.edit_channel_title"));
     widgets::sub(
         ui,
         if voice {
             t!("modal.voice_channel")
+        } else if tasks {
+            t!("modal.tasks_channel")
         } else {
             t!("modal.text_channel")
         },
@@ -604,7 +605,7 @@ fn edit_channel(
     if focus {
         r.request_focus();
     }
-    if !voice {
+    if messages {
         widgets::field(ui, t!("modal.topic"), topic, 1024, false);
     }
     widgets::field(ui, t!("modal.category"), category, 100, false);
@@ -617,7 +618,7 @@ fn edit_channel(
         && !busy
     {
         let mut body = json!({ "name": name.trim(), "category": category.trim() });
-        if !voice {
+        if messages {
             body["topic"] = json!(topic.trim());
         }
         acts.later(move |c| {
@@ -637,6 +638,12 @@ fn edit_channel(
             &[
                 (P_VIEW, t!("modal.perm_view")),
                 (P_CONNECT, t!("modal.perm_connect")),
+            ]
+        } else if tasks {
+            // On a board, sending is editing its tasks (worker/src/tasks.rs).
+            &[
+                (P_VIEW, t!("modal.perm_view")),
+                (P_SEND, t!("modal.perm_edit_tasks")),
             ]
         } else {
             &[
@@ -1577,6 +1584,14 @@ pub fn pop(ctx: &egui::Context, core: &mut Core, acts: &mut Acts) {
         PopKind::InkClear(_) => (222.0, 2.0 * 34.0 + 12.0),
         PopKind::InkWho(_) => (PERSON_W + 12.0, 2.0 * PERSON_ROW_H + 12.0),
         PopKind::Image { .. } => (222.0, 3.0 * 34.0 + 12.0),
+        PopKind::Bucket { cid, iid } => (
+            222.0,
+            super::tasks::bucket_menu_rows(core, cid, &iid) as f32 * 34.0 + 12.0,
+        ),
+        PopKind::TaskCard { cid, .. } => (
+            222.0,
+            super::tasks::card_menu_rows(core, cid) as f32 * 34.0 + 12.0,
+        ),
     };
     let x = p
         .anchor
@@ -1623,6 +1638,12 @@ pub fn pop(ctx: &egui::Context, core: &mut Core, acts: &mut Acts) {
                     PopKind::InkWho(s) => super::ink::who_pop(ui, core, s, acts),
                     PopKind::Image { mid, index } => {
                         super::chat::image_menu(ui, core, mid, index, acts)
+                    }
+                    PopKind::Bucket { cid, iid } => {
+                        super::tasks::bucket_menu(ui, core, cid, &iid, acts)
+                    }
+                    PopKind::TaskCard { cid, iid } => {
+                        super::tasks::card_menu(ui, core, cid, &iid, acts)
                     }
                 });
         });
