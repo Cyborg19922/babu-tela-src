@@ -591,6 +591,7 @@ impl Direct {
                 sha256: hash::hex(&root),
                 piece,
             }),
+            voice: None,
         })
     }
 

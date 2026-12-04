@@ -317,6 +317,13 @@ pub fn sweep(dir: &Path) {
     }
 }
 
+/// Where a file the app makes for the next message waits for it, as a
+/// pasted picture does: `<dir>/<a folder of its own>/<name>`, made when the
+/// file is written. A voice message (core/memo.rs) goes there.
+pub fn place_for(dir: &Path, name: &str) -> PathBuf {
+    dir.join(unique()).join(name)
+}
+
 /// Whether `path` is a picture pasted here (in a folder of its own in `dir`).
 pub fn is_pasted(dir: &Path, path: &Path) -> bool {
     path.parent().and_then(Path::parent) == Some(dir)

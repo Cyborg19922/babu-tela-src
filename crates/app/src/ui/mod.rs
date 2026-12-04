@@ -12,6 +12,7 @@ mod direct;
 pub mod friends;
 mod ink;
 pub mod members;
+mod memo;
 pub mod modals;
 pub mod music;
 pub mod player;

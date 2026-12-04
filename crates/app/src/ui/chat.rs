@@ -627,6 +627,12 @@ fn composer(
                     });
                 direct_toggle(ui, direct, acts);
             }
+            // A voice message of this conversation takes the line's place
+            // (the text written stays for later).
+            if let Some(memo) = core.memo.as_ref().filter(|m| m.cid == cid) {
+                super::memo::bar(ui, core, memo, acts);
+                return;
+            }
             let stickers = core.giphy.enabled();
             let draft = core.drafts.entry(cid).or_default();
             let row = input_line(ui, draft, id, cid, place, may_attach, stickers, picker.open);
@@ -680,6 +686,16 @@ fn composer(
             if row.emoji.clicked() {
                 let anchor = row.emoji.rect;
                 acts.later(move |c| c.open_emoji(PopKind::Emoji, anchor));
+            }
+            if let Some(mic) = &row.voice {
+                // The noise suppression's network gets ready while the
+                // pointer is on the button, so the message starts with it.
+                if mic.hovered() && core.voice.noise() == crate::voice::Noise::Ia {
+                    crate::voice::denoise::preload();
+                }
+                if mic.clicked() {
+                    acts.later(Core::start_memo);
+                }
             }
         });
     ui.ctx()
@@ -1046,16 +1062,18 @@ struct Line {
     text: Response,
     sticker: Option<Response>,
     emoji: Response,
+    voice: Option<Response>,
 }
 
 /// The attach button, the message being written, the sticker button (when
-/// GIPHY is on) and the emoji button, as the stylesheet had them
-/// (`align-items: flex-end`): the buttons at the bottom of the line, by
-/// the last line of text. The text goes first, at its place, so its height
-/// is known before the buttons go next to it; a plain row would put the
-/// buttons by the scroll area's own minimum height (64 px), not the text's.
-/// `picking`: the "@" list shows, and Tab and Esc are its own (the box
-/// keeps the focus).
+/// GIPHY is on), the emoji button and the microphone (a voice message,
+/// where files may go), as the stylesheet had them (`align-items:
+/// flex-end`): the buttons at the bottom of the line, by the last line of
+/// text. The text goes first, at its place, so its height is known before
+/// the buttons go next to it; a plain row would put the buttons by the
+/// scroll area's own minimum height (64 px), not the text's. `picking`:
+/// the "@" list shows, and Tab and Esc are its own (the box keeps the
+/// focus).
 #[allow(clippy::too_many_arguments)]
 fn input_line(
     ui: &mut Ui,
@@ -1075,8 +1093,9 @@ fn input_line(
         .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             let left = if may_attach { BUTTON + GAP } else { 0.0 };
-            // The sticker and emoji buttons sit side by side.
-            let right = if stickers { 2.0 * BUTTON } else { BUTTON };
+            // The sticker, emoji and microphone buttons sit side by side.
+            let beside = 1 + usize::from(stickers) + usize::from(may_attach);
+            let right = BUTTON * beside as f32;
             let width = (full.width() - left - GAP - right).max(40.0);
             let edit = TextEdit::multiline(draft)
                 .id(id)
@@ -1124,12 +1143,18 @@ fn input_line(
                 b
             });
             let emoji = button(ui, x, Icon::Smile, t!("chat.emoji"));
+            let voice = may_attach.then(|| {
+                let b = button(ui, x + BUTTON, Icon::Mic, t!("memo.record"));
+                crate::smoke::target(|| "gravar-voz".to_owned(), b.rect);
+                b
+            });
             ui.advance_cursor_after_rect(Rect::from_min_max(full.min, pos2(full.right(), bottom)));
             Line {
                 attach,
                 text,
                 sticker,
                 emoji,
+                voice,
             }
         })
         .inner
@@ -1571,12 +1596,16 @@ fn message(
                             .font(theme::bold(12.0))
                             .color(TEXT()),
                     );
-                    let quote = match (r.content.is_empty(), &r.sticker) {
-                        (false, _) => r.content.as_str(),
-                        (true, Some(_)) => t!("chat.a_sticker"),
-                        (true, None) => t!("chat.an_attachment"),
+                    let quote = match (r.content.is_empty(), &r.sticker, r.voice) {
+                        (false, ..) => r.content.clone(),
+                        (true, Some(_), _) => t!("chat.a_sticker").to_owned(),
+                        (true, None, Some(ms)) => tf!(
+                            "memo.quote",
+                            time = crate::media::clock(f64::from(ms) / 1000.0)
+                        ),
+                        (true, None, None) => t!("chat.an_attachment").to_owned(),
                     };
-                    widgets::ellipsis(ui, quote, theme::tiny(), MUTED());
+                    widgets::ellipsis(ui, &quote, theme::tiny(), MUTED());
                 });
             }
             if !grouped {
@@ -1669,6 +1698,8 @@ fn message(
                     if a.kind == Kind::Video {
                         let max = vec2(ui.available_width().min(super::player::INLINE_W), 320.0);
                         super::player::video(ui, core, a, acts, max, false);
+                    } else if let Some(v) = &a.voice {
+                        super::memo::bubble(ui, core, a, v, acts);
                     } else {
                         super::player::audio(ui, core, a, acts);
                     }
@@ -1844,9 +1875,10 @@ fn tool_count(m: &Message, mine: bool, can_delete: bool, dm: bool) -> usize {
     2 + usize::from(editable(m, mine)) + usize::from(!mine && !dm) + usize::from(can_delete)
 }
 
-/// Mine, and not a sticker (the server does not edit those).
+/// Mine, and not a sticker (the server does not edit those) or a voice
+/// message (which has no text to edit, as in Discord).
 fn editable(m: &Message, mine: bool) -> bool {
-    mine && m.sticker.is_none()
+    mine && m.sticker.is_none() && m.voice().is_none()
 }
 
 /// How long a sticker in the conversation moves once it shows up; then it
@@ -2232,13 +2264,20 @@ mod tests {
         let (area, line) = laid_out("");
         let attach = line.attach.expect("attach").rect;
         let sticker = line.sticker.expect("figurinhas").rect;
+        let mic = line.voice.expect("microfone").rect;
         let (text, emoji) = (line.text.rect, line.emoji.rect);
         println!(
-            "área {area:?}\nanexo {attach:?}\ntexto {text:?}\nfigurinhas {sticker:?}\nemoji {emoji:?}"
+            "área {area:?}\nanexo {attach:?}\ntexto {text:?}\nfigurinhas {sticker:?}\nemoji {emoji:?}\nmicrofone {mic:?}"
         );
         assert!((text.height() - 36.0).abs() <= 1.0, "texto {text:?}");
         assert!(area.height() <= 36.0 + 12.0 + 1.0, "área {area:?}");
-        for (name, button) in [("anexo", attach), ("figurinhas", sticker), ("emoji", emoji)] {
+        let buttons = [
+            ("anexo", attach),
+            ("figurinhas", sticker),
+            ("emoji", emoji),
+            ("microfone", mic),
+        ];
+        for (name, button) in buttons {
             assert!(
                 (button.center().y - text.center().y).abs() <= 1.0,
                 "{name} {button:?} fora da linha do texto {text:?}"
@@ -2247,15 +2286,23 @@ mod tests {
         // In order, none over another, all inside the line.
         assert!(attach.right() <= text.left() && text.right() <= sticker.left());
         assert!(sticker.right() <= emoji.left(), "{sticker:?} {emoji:?}");
-        assert!(emoji.right() <= area.right() + 0.5, "{emoji:?} {area:?}");
+        assert!(emoji.right() <= mic.left(), "{emoji:?} {mic:?}");
+        assert!(mic.right() <= area.right() + 0.5, "{mic:?} {area:?}");
         // Several lines: the box grows, and the buttons stay by the last
         // one (the stylesheet's `align-items: flex-end`).
         let (_, line) = laid_out("um\ndois\ntrês\nquatro");
         let attach = line.attach.expect("attach").rect;
         let sticker = line.sticker.expect("figurinhas").rect;
+        let mic = line.voice.expect("microfone").rect;
         let (text, emoji) = (line.text.rect, line.emoji.rect);
         assert!(text.height() > 70.0, "texto {text:?}");
-        for (name, button) in [("anexo", attach), ("figurinhas", sticker), ("emoji", emoji)] {
+        let buttons = [
+            ("anexo", attach),
+            ("figurinhas", sticker),
+            ("emoji", emoji),
+            ("microfone", mic),
+        ];
+        for (name, button) in buttons {
             assert!(
                 (button.bottom() - text.bottom()).abs() <= 2.0,
                 "{name} {button:?} longe da última linha {text:?}"

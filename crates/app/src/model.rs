@@ -597,6 +597,18 @@ pub struct Attachment {
     /// A file sent directly (Kind::Direct): what to ask its sender for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct: Option<DirectInfo>,
+    /// A voice message: only the envelope says so (e2e/msg.rs).
+    #[serde(skip)]
+    pub voice: Option<VoiceNote>,
+}
+
+/// A voice message recorded in the app (voice/memo.rs): how long it is and
+/// the shape of its sound, drawn before it plays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceNote {
+    pub ms: u32,
+    /// Its loudness every 100 ms or so, at most 256 points (0 to 255).
+    pub wave: Vec<u8>,
 }
 
 /// What a file sent directly is: its id on the sender's PC, how it is cut
@@ -637,6 +649,9 @@ pub struct ReplyRef {
     /// in `author` from it).
     #[serde(skip)]
     pub author_id: i64,
+    /// The message answered is a voice message this long (ms).
+    #[serde(skip)]
+    pub voice: Option<u32>,
 }
 
 /// What became of a message's encryption.
@@ -717,6 +732,11 @@ impl Message {
         self.reactions
             .iter()
             .any(|r| r.emoji == emoji && r.users.contains(&uid))
+    }
+
+    /// The voice message this message is, if it is one.
+    pub fn voice(&self) -> Option<&VoiceNote> {
+        self.attachments.iter().find_map(|a| a.voice.as_ref())
     }
 }
 

@@ -379,6 +379,7 @@ impl Core {
             u: m.author_id(),
             x: m.content.chars().take(QUOTE_LEN).collect(),
             st: m.sticker.clone(),
+            v: m.voice().map(|v| v.ms),
         }
     }
 
@@ -462,6 +463,7 @@ impl Core {
                 k: kind.to_owned(),
                 fk: key.as_ref().map(e2e::FileKey::encoded).unwrap_or_default(),
                 d: a.direct.clone(),
+                v: a.voice.as_ref().map(e2e::msg::VoiceRef::new),
             });
             match &a.direct {
                 Some(d) => server.push(json!({ "direct": d.id })),

@@ -412,6 +412,34 @@ impl Media {
     /// Starts playing `url` (opening it first, if needed), and pauses any
     /// other player: one thing plays at a time.
     pub fn play(&mut self, url: &str, name: &str, kind: Kind) {
+        // In the app's test mode an address may also be a file of this PC
+        // (`file:///C:/...`), which is how a test plays media without
+        // uploading it; anywhere else only the server's own addresses are
+        // read.
+        let source = match url.strip_prefix("file:///") {
+            Some(path) if crate::smoke::active() => Source::Local(PathBuf::from(path)),
+            Some(_) => Source::Refused,
+            None => Source::Remote(self.api.absolute(url)),
+        };
+        self.start(url, name, kind, source);
+    }
+
+    /// Plays a sound file the app made on this PC (a voice message heard
+    /// before it goes), as the player named `key`.
+    pub fn play_file(&mut self, key: &str, path: &std::path::Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.start(key, &name, Kind::Audio, Source::Local(path.to_path_buf()));
+    }
+
+    /// Closes the player named `key` (its file is let go), if it is open.
+    pub fn close(&mut self, key: &str) {
+        self.players.remove(key);
+    }
+
+    fn start(&mut self, url: &str, name: &str, kind: Kind, source: Source) {
         self.uses += 1;
         for (u, p) in self.players.iter_mut() {
             if u != url {
@@ -440,7 +468,7 @@ impl Media {
                 None => break,
             };
         }
-        let mut player = self.open(url, name, kind);
+        let mut player = self.open(source, name, kind);
         player.used = self.uses;
         self.players.insert(url.to_owned(), player);
     }
@@ -459,7 +487,7 @@ impl Media {
         }
     }
 
-    fn open(&self, url: &str, name: &str, kind: Kind) -> Player {
+    fn open(&self, source: Source, name: &str, kind: Kind) -> Player {
         let shared = Shared::new(self.ctx.clone());
         let (cmds, rx) = channel();
         let ext = name
@@ -467,15 +495,6 @@ impl Media {
             .map(|(_, e)| e.to_ascii_lowercase())
             .filter(|e| e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
             .unwrap_or_default();
-        // In the app's test mode an address may also be a file of this PC
-        // (`file:///C:/...`), which is how a test plays media without
-        // uploading it; anywhere else only the server's own addresses are
-        // read.
-        let source = match url.strip_prefix("file:///") {
-            Some(path) if crate::smoke::active() => Source::Local(PathBuf::from(path)),
-            Some(_) => Source::Refused,
-            None => Source::Remote(self.api.absolute(url)),
-        };
         let job = Job {
             kind,
             ext: ext.clone(),
@@ -505,7 +524,8 @@ impl Media {
 
 /// Where a player reads its file from.
 enum Source {
-    /// A file of this PC (the test mode's `file:///` addresses).
+    /// A file of this PC: the test mode's `file:///` addresses, and the
+    /// app's own (`play_file`).
     Local(PathBuf),
     /// The server's copy, read in pieces as it plays.
     Remote(String),

@@ -302,6 +302,15 @@ const ICONS: &[(&str, &str)] = &[
         "more",
         r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#,
     ),
+    // A voice message: stopping the recording, and sending it.
+    (
+        "stop",
+        r##"<rect x="6" y="6" width="12" height="12" rx="2" fill="#fff"/>"##,
+    ),
+    (
+        "send",
+        r#"<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>"#,
+    ),
 ];
 
 /// The title bar's three buttons: a 12 box and a thin stroke, as they were.

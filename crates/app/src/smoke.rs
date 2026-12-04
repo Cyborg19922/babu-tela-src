@@ -871,6 +871,23 @@ impl Smoke {
                 }
                 return Duration::from_secs(2);
             }
+            // responder: "Responder" on the newest message in the open
+            // channel, as its toolbar does.
+            ("responder", _) => {
+                let last = core
+                    .view
+                    .channel()
+                    .and_then(|c| core.msgs.get(&c))
+                    .and_then(|m| m.list.last())
+                    .cloned();
+                match last {
+                    Some(m) => {
+                        core.reply = Some(m);
+                        core.focus_composer = true;
+                    }
+                    None => self.misses.push(step.to_owned()),
+                }
+            }
             ("type", text) => {
                 if let Some(cid) = core.view.channel() {
                     *core.draft(cid) = text.to_owned();
@@ -1214,6 +1231,7 @@ impl Smoke {
                                 name,
                                 kind,
                                 direct: None,
+                                voice: None,
                             }
                         })
                         .collect();
@@ -1535,6 +1553,8 @@ impl Smoke {
                     label.to_owned(),
                     json!({
                         "music": music,
+                        "memo": core.memo_report(),
+                        "media": core.media.report(),
                         "pendingFiles": pending_files(core),
                         "toasts": core.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>(),
                         "focused": core.view.channel().map(|cid| {
@@ -1939,7 +1959,14 @@ impl Smoke {
                     "attachments": m.attachments.iter().map(|a| json!({
                         "url": a.url, "name": a.name, "size": a.size, "kind": a.kind,
                         "direct": a.direct,
+                        "voice": a.voice.as_ref().map(|v| json!({
+                            "ms": v.ms, "points": v.wave.len(),
+                            "loudest": v.wave.iter().max(),
+                        })),
                     })).collect::<Vec<_>>(),
+                    "reply": m.reply.as_ref().map(|r| json!({
+                        "content": r.content, "voice": r.voice,
+                    })),
                     "sticker": m.sticker,
                     "pending": m.pending,
                 })
@@ -2018,6 +2045,8 @@ impl Smoke {
             .hwnd()
             .map_or(serde_json::Value::Null, crate::winsys::geometry);
         report["noise"] = core.voice.noise_report();
+        // The voice message being recorded or waiting to go (core/memo.rs).
+        report["memo"] = core.memo_report();
         report["music"] = self.music_report(core);
         report["slides"] = core.voice.slides().report();
         report["direct"] = core.direct.report();

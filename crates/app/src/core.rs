@@ -31,6 +31,7 @@ use crate::shell::Shell;
 use crate::sounds::{Cue, Sounds};
 use crate::voice::Voice;
 
+pub mod memo;
 mod sealing;
 pub mod tasks;
 
@@ -155,6 +156,8 @@ pub struct PendingFile {
     pub direct: bool,
     /// The key it went up encrypted with, along with `uploaded`.
     pub key: Option<crate::e2e::FileKey>,
+    /// A voice message recorded here (core/memo.rs): its length and shape.
+    pub voice: Option<VoiceNote>,
 }
 
 /// A message's file saved where the person chose ("Baixar"), or on its way
@@ -606,6 +609,11 @@ pub enum Msg {
     /// A picture pasted (Ctrl+V), written where it waits for the message,
     /// or why not.
     Pasted(Result<PathBuf, String>),
+    /// How the recording of voice message `id` ended (core/memo.rs).
+    Memo {
+        id: u64,
+        ended: crate::voice::memo::Ended,
+    },
     /// A message's picture on the clipboard ("Copiar imagem"), or why not.
     Copied {
         url: String,
@@ -866,6 +874,10 @@ pub struct Core {
     /// (`forget_pasted`).
     paste_dir: PathBuf,
     pasted_sends: HashMap<u64, Vec<PathBuf>>,
+    /// The voice message being recorded, or waiting in its composer to go
+    /// (core/memo.rs), and the number of the last one.
+    pub memo: Option<memo::Memo>,
+    memo_seq: u64,
     /// The composer's "Enviar direto": the files waiting go straight to
     /// whoever downloads them, not to the server.
     pub direct_send: bool,
@@ -1280,6 +1292,8 @@ impl Core {
             copying: HashSet::new(),
             paste_dir,
             pasted_sends: HashMap::new(),
+            memo: None,
+            memo_seq: 0,
             direct_send: false,
             direct,
             saves: HashMap::new(),
@@ -1456,6 +1470,10 @@ impl Core {
             st.list.retain(|m| !(m.pending && m.id == temp));
         }
         self.toast(error);
+        // A voice message goes back to the bar it was recorded in.
+        let Some(files) = self.memo_back(cid, files) else {
+            return;
+        };
         let draft = self.drafts.entry(cid).or_default();
         if self.view.channel() == Some(cid) && draft.is_empty() {
             *draft = content;
@@ -1500,6 +1518,7 @@ impl Core {
                     Err(e) => self.toast(crate::tf!("core.paste_failed", e = e)),
                 }
             }
+            Msg::Memo { id, ended } => self.memo_ended(id, ended),
             Msg::Copied { url, result } => {
                 self.copying.remove(&url);
                 match result {
@@ -2016,6 +2035,7 @@ impl Core {
         self.typing.clear();
         self.drafts.clear();
         self.files.clear();
+        self.cancel_memo();
         for s in self.sending.drain(..) {
             s.progress.cancel.store(true, Ordering::Relaxed);
         }
@@ -2992,6 +3012,11 @@ impl Core {
                 m.content.clone()
             } else if m.sticker.is_some() {
                 "Enviou uma figurinha".to_owned()
+            } else if let Some(v) = m.voice() {
+                crate::tf!(
+                    "memo.notification",
+                    time = crate::media::clock(f64::from(v.ms) / 1000.0)
+                )
             } else {
                 "Enviou um anexo".to_owned()
             };
@@ -3277,6 +3302,15 @@ impl Core {
                 server,
                 channel: self.default_channel(s),
             };
+        }
+        // The microphone does not stay on for a conversation left behind:
+        // what it recorded waits there.
+        if self
+            .memo
+            .as_ref()
+            .is_some_and(|m| Some(m.cid) != v.channel())
+        {
+            self.stop_memo();
         }
         self.view = v;
         self.reply = None;
@@ -3948,6 +3982,7 @@ impl Core {
                 uploaded: None,
                 direct: false,
                 key: None,
+                voice: None,
             });
         }
         self.focus_composer = true;
@@ -4155,6 +4190,7 @@ impl Core {
             created: chrono::Utc::now().timestamp_millis(),
             reply: replying.map(|r| ReplyRef {
                 author_id: r.author_id(),
+                voice: r.voice().map(|v| v.ms),
                 author: r.author,
                 content: r.content,
                 sticker: r.sticker,
@@ -4382,6 +4418,7 @@ impl Core {
                 if let Some(mut a) = f.uploaded.clone() {
                     a.name.clone_from(&f.name);
                     a.size = i64::try_from(f.size).unwrap_or(i64::MAX);
+                    a.voice.clone_from(&f.voice);
                     attachments.push((a, f.key.clone()));
                 }
             }
@@ -4504,6 +4541,9 @@ impl Core {
     // ------------------------------------------------------------ voice
 
     pub fn join_voice(&mut self, cid: i64) {
+        // The call takes the microphone: a voice message being recorded
+        // stops, and waits in its composer.
+        self.stop_memo();
         if let Some(me) = self.me.as_ref().map(|u| u.id) {
             self.voice.join(cid, me);
         }
