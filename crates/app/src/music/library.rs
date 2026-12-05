@@ -20,6 +20,83 @@ pub struct MyPlaylist {
     pub tracks: Vec<Found>,
 }
 
+/// An artist of the profile: picked here, or found in what was liked on
+/// YouTube.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProfileArtist {
+    /// Deezer's id (0 when Deezer did not know the name).
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub picture_url: Option<String>,
+    #[serde(default)]
+    pub from_youtube: bool,
+}
+
+/// A mix YouTube made for this account, from one of the songs liked there.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Mix {
+    /// The song it began from (its artist names the mix).
+    pub seed: Found,
+    pub tracks: Vec<Found>,
+}
+
+/// What came from the YouTube account (read through the browser's session
+/// by yt-dlp, which never hands the session to the app).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct YouTube {
+    /// The browser whose session works (yt-dlp's name: "brave", ...).
+    pub browser: String,
+    /// The songs liked on YouTube (Music), the latest first.
+    #[serde(default)]
+    pub liked: Vec<Found>,
+    #[serde(default)]
+    pub mixes: Vec<Mix>,
+    /// When it was last read (seconds since 1970).
+    #[serde(default)]
+    pub updated: u64,
+}
+
+/// The taste the suggestions start from.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Profile {
+    #[serde(default)]
+    pub artists: Vec<ProfileArtist>,
+    #[serde(default)]
+    pub youtube: Option<YouTube>,
+}
+
+impl Profile {
+    pub fn has(&self, id: u64) -> bool {
+        id > 0 && self.artists.iter().any(|a| a.id == id)
+    }
+
+    /// Adds an artist (once). Returns whether it went in.
+    pub fn add_artist(&mut self, artist: ProfileArtist) -> bool {
+        let same = |a: &ProfileArtist| {
+            (artist.id > 0 && a.id == artist.id) || a.name.eq_ignore_ascii_case(&artist.name)
+        };
+        if let Some(old) = self.artists.iter_mut().find(|a| same(a)) {
+            // Picked by hand now: no longer only YouTube's.
+            old.from_youtube &= artist.from_youtube;
+            return false;
+        }
+        self.artists.push(artist);
+        true
+    }
+
+    pub fn remove_artist(&mut self, id: u64, name: &str) {
+        self.artists
+            .retain(|a| !((id > 0 && a.id == id) || a.name.eq_ignore_ascii_case(name)));
+    }
+
+    /// The YouTube account goes, and the artists that came only from it.
+    pub fn disconnect_youtube(&mut self) {
+        self.youtube = None;
+        self.artists.retain(|a| !a.from_youtube);
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Library {
     /// Liked songs, the latest first.
@@ -30,6 +107,8 @@ pub struct Library {
     /// What played, the latest first.
     #[serde(default)]
     pub history: VecDeque<Found>,
+    #[serde(default)]
+    pub profile: Profile,
     #[serde(skip)]
     path: Option<PathBuf>,
 }
@@ -94,6 +173,46 @@ impl Library {
         self.history.retain(|s| s.key() != key);
         self.history.push_front(song.clone());
         self.history.truncate(HISTORY);
+    }
+
+    /// The artists the suggestions start from, the most telling first:
+    /// those picked, those of YouTube, then the most liked and played here.
+    /// Deezer ids and names, without repeats.
+    pub fn seeds(&self, max: usize) -> Vec<(u64, String)> {
+        let mut out: Vec<(u64, String)> = Vec::new();
+        let push = |id: u64, name: &str, out: &mut Vec<(u64, String)>| {
+            if name.is_empty() || out.iter().any(|(i, n)| (id > 0 && *i == id) || n.eq_ignore_ascii_case(name)) {
+                return;
+            }
+            out.push((id, name.to_owned()));
+        };
+        for a in self.profile.artists.iter().filter(|a| !a.from_youtube) {
+            push(a.id, &a.name, &mut out);
+        }
+        for a in self.profile.artists.iter().filter(|a| a.from_youtube) {
+            push(a.id, &a.name, &mut out);
+        }
+        let mut counts: Vec<(u64, String, usize)> = Vec::new();
+        for s in self.liked.iter().chain(self.liked.iter()).chain(self.history.iter()) {
+            if s.artist.is_empty() {
+                continue;
+            }
+            match counts.iter_mut().find(|c| c.1.eq_ignore_ascii_case(&s.artist)) {
+                Some(c) => {
+                    c.2 += 1;
+                    if c.0 == 0 {
+                        c.0 = s.artist_id;
+                    }
+                }
+                None => counts.push((s.artist_id, s.artist.clone(), 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.2.cmp(&a.2));
+        for (id, name, _) in counts {
+            push(id, &name, &mut out);
+        }
+        out.truncate(max);
+        out
     }
 
     /// A new playlist, empty. Returns its id.
@@ -207,5 +326,26 @@ mod tests {
         assert_eq!(back.playlist(id).unwrap().tracks.len(), 2);
         assert_eq!(back.history.len(), HISTORY);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_profile_picks_come_first_and_youtube_ones_go_with_it() {
+        let mut lib = Library::default();
+        lib.played(&song(1));
+        let artist = |id: u64, name: &str, yt: bool| ProfileArtist {
+            id,
+            name: name.into(),
+            picture_url: None,
+            from_youtube: yt,
+        };
+        assert!(lib.profile.add_artist(artist(9, "Yt", true)));
+        assert!(lib.profile.add_artist(artist(7, "Mine", false)));
+        assert!(!lib.profile.add_artist(artist(7, "mine", false)));
+        let seeds: Vec<String> = lib.seeds(10).into_iter().map(|s| s.1).collect();
+        assert_eq!(seeds, ["Mine", "Yt", "a"]);
+        lib.profile.youtube = Some(YouTube::default());
+        lib.profile.disconnect_youtube();
+        assert!(lib.profile.youtube.is_none());
+        assert_eq!(lib.profile.artists.len(), 1);
     }
 }

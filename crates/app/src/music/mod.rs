@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod extractor;
 pub mod innertube;
 pub mod library;
+pub mod youtube;
 pub mod queue;
 pub mod stream;
 pub mod ytdlp;
@@ -119,6 +120,12 @@ pub struct Music {
     /// The next skip of the song playing now does not go to `back` (it is
     /// "Anterior" taking its place).
     quiet_skip: AtomicBool,
+    /// Reading the YouTube account (liked songs, mixes) now.
+    youtube_busy: AtomicBool,
+    /// Why the last reading of the YouTube account failed.
+    youtube_error: Mutex<Option<String>>,
+    /// The mixes were checked for age once since the app opened.
+    mixes_checked: AtomicBool,
     /// The covers seen so far, by address: `None` while one comes, or when
     /// it did not.
     covers: Mutex<HashMap<String, Option<Arc<egui::ColorImage>>>>,
@@ -158,6 +165,9 @@ pub enum Page {
     Artist(u64),
     Album(u64),
     Playlist(u64),
+    /// The suggestions from the profile (the number tells the profile's
+    /// artists apart: another profile, another page).
+    ForYou(u64),
 }
 
 /// What a page brought.
@@ -168,6 +178,7 @@ pub enum Loaded {
     Artist(Arc<catalog::ArtistPage>),
     Album(Arc<catalog::AlbumPage>),
     Playlist(Arc<catalog::PlaylistPage>),
+    ForYou(Arc<catalog::ForYou>),
 }
 
 /// A page as the window draws it: coming, failed, or here.
@@ -268,6 +279,9 @@ impl Music {
             back: Mutex::new(Vec::new()),
             seek_from: Mutex::new(None),
             quiet_skip: AtomicBool::new(false),
+            youtube_busy: AtomicBool::new(false),
+            youtube_error: Mutex::new(None),
+            mixes_checked: AtomicBool::new(false),
             covers: Mutex::new(HashMap::new()),
             suggest: Mutex::new(Suggest::default()),
             sounds,
@@ -659,6 +673,190 @@ impl Music {
         Ok((item, extracted))
     }
 
+    /// The page of suggestions for the profile as it is now.
+    pub fn for_you_page(&self) -> Page {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.with_library(|l| l.seeds(10)).hash(&mut h);
+        Page::ForYou(h.finish())
+    }
+
+    /// Adds an artist to the profile (picked here).
+    pub fn add_to_profile(&self, artist: &catalog::Artist) {
+        let added = self.edit_library(|l| {
+            l.profile.add_artist(library::ProfileArtist {
+                id: artist.id,
+                name: artist.name.clone(),
+                picture_url: artist.picture_url.clone(),
+                from_youtube: false,
+            })
+        });
+        if added {
+            (self.toast)(crate::tf!("music.profile_added", name = artist.name));
+        }
+    }
+
+    pub fn remove_from_profile(&self, id: u64, name: &str) {
+        self.edit_library(|l| l.profile.remove_artist(id, name));
+    }
+
+    pub fn youtube_busy(&self) -> bool {
+        self.youtube_busy.load(Ordering::SeqCst)
+    }
+
+    pub fn youtube_error(&self) -> Option<String> {
+        self.youtube_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// "Conectar YouTube" / "Atualizar": reads the songs liked on YouTube
+    /// through the browser's session (yt-dlp's), the artists most liked
+    /// there go in the profile, and YouTube's mixes for the account are
+    /// read from the latest of them.
+    pub fn connect_youtube(self: &Arc<Music>, browser: Option<String>, quiet: bool) {
+        if self.youtube_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *self.youtube_error.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.ctx.request_repaint();
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let read = this.read_youtube(browser).await;
+            this.youtube_busy.store(false, Ordering::SeqCst);
+            match read {
+                Ok((songs, artists, browser)) => {
+                    if !quiet {
+                        (this.toast)(crate::tf!(
+                            "music.youtube_connected",
+                            n = songs,
+                            a = artists,
+                            b = youtube::pretty(&browser)
+                        ));
+                    }
+                }
+                Err(e) => {
+                    crate::logln!("música: YouTube: {e}");
+                    if !quiet {
+                        (this.toast)(crate::tf!("music.youtube_failed", e = e));
+                    }
+                    *this.youtube_error.lock().unwrap_or_else(PoisonError::into_inner) = Some(e);
+                }
+            }
+            this.ctx.request_repaint();
+        });
+    }
+
+    /// Once a session, mixes older than a day are read again.
+    pub fn refresh_youtube_if_old(self: &Arc<Music>) {
+        if self.mixes_checked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let old = self.with_library(|l| {
+            l.profile
+                .youtube
+                .as_ref()
+                .filter(|y| now_secs().saturating_sub(y.updated) > 20 * 3600)
+                .map(|y| y.browser.clone())
+        });
+        if let Some(browser) = old {
+            self.connect_youtube(Some(browser), true);
+        }
+    }
+
+    pub fn disconnect_youtube(&self) {
+        self.edit_library(|l| l.profile.disconnect_youtube());
+        *self.youtube_error.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    async fn read_youtube(self: &Arc<Music>, browser: Option<String>) -> Result<(usize, usize, String), String> {
+        let (browser, liked) = youtube::liked(browser.as_deref()).await?;
+        // The artists most liked there, as Deezer knows them.
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for s in &liked {
+            if s.artist.is_empty() {
+                continue;
+            }
+            match counts.iter_mut().find(|c| c.0.eq_ignore_ascii_case(&s.artist)) {
+                Some(c) => c.1 += 1,
+                None => counts.push((s.artist.clone(), 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1));
+        let lookups: Vec<_> = counts
+            .into_iter()
+            .take(15)
+            .map(|(name, _)| {
+                tokio::spawn(async move {
+                    let found = catalog::artists(&name).await.ok()?;
+                    found
+                        .into_iter()
+                        .find(|a| a.name.eq_ignore_ascii_case(name.trim()))
+                })
+            })
+            .collect();
+        let mut artists = Vec::new();
+        for l in lookups {
+            if let Ok(Some(a)) = l.await {
+                artists.push(library::ProfileArtist {
+                    id: a.id,
+                    name: a.name,
+                    picture_url: a.picture_url,
+                    from_youtube: true,
+                });
+            }
+        }
+        // YouTube's mixes, from the latest liked songs of different artists.
+        let mut seeds: Vec<catalog::Found> = Vec::new();
+        for s in &liked {
+            if seeds.len() >= 6 {
+                break;
+            }
+            if youtube::video_id(s).is_some() && !seeds.iter().any(|x| x.artist.eq_ignore_ascii_case(&s.artist)) {
+                seeds.push(s.clone());
+            }
+        }
+        let jobs: Vec<_> = seeds
+            .into_iter()
+            .map(|seed| {
+                let browser = browser.clone();
+                tokio::spawn(async move {
+                    let id = youtube::video_id(&seed)?;
+                    match youtube::mix(&browser, &id).await {
+                        Ok(tracks) if !tracks.is_empty() => Some(library::Mix { seed, tracks }),
+                        Ok(_) => None,
+                        Err(e) => {
+                            crate::logln!("música: mix do YouTube: {e}");
+                            None
+                        }
+                    }
+                })
+            })
+            .collect();
+        let mut mixes = Vec::new();
+        for j in jobs {
+            if let Ok(Some(m)) = j.await {
+                mixes.push(m);
+            }
+        }
+        let (songs, found) = (liked.len(), artists.len());
+        let b = browser.clone();
+        self.edit_library(move |l| {
+            l.profile.artists.retain(|a| !a.from_youtube);
+            for a in artists {
+                l.profile.add_artist(a);
+            }
+            l.profile.youtube = Some(library::YouTube {
+                browser: b,
+                liked,
+                mixes,
+                updated: now_secs(),
+            });
+        });
+        Ok((songs, found, browser))
+    }
+
     /// "Iniciar rádio": the song (if any) and then songs like it or like the
     /// artist play now, and the radio stays on to keep it going.
     pub fn start_radio(
@@ -697,7 +895,7 @@ impl Music {
             }
             // Searches pile up: they go when there are many.
             if pages.len() > 80 {
-                pages.retain(|p, _| !matches!(p, Page::Search(_)));
+                pages.retain(|p, _| !matches!(p, Page::Search(_) | Page::ForYou(_)));
             }
             pages.insert(
                 page.clone(),
@@ -714,6 +912,15 @@ impl Music {
                 Page::Search(q) => catalog::search(q).await.map(|r| Loaded::Search(Arc::new(r))),
                 Page::Artist(id) => catalog::artist_page(*id).await.map(|a| Loaded::Artist(Arc::new(a))),
                 Page::Album(id) => catalog::album_page(*id).await.map(|a| Loaded::Album(Arc::new(a))),
+                Page::ForYou(_) => {
+                    let (seeds, skip) = this.with_library(|l| {
+                        (
+                            l.seeds(10),
+                            l.history.iter().take(30).map(|s| s.key()).collect::<Vec<_>>(),
+                        )
+                    });
+                    catalog::for_you(seeds, skip).await.map(|f| Loaded::ForYou(Arc::new(f)))
+                }
                 Page::Playlist(id) => {
                     catalog::playlist_page(*id).await.map(|p| Loaded::Playlist(Arc::new(p)))
                 }
@@ -1060,6 +1267,15 @@ impl Music {
             "lastFast": t.fast,
             "solo": self.solo(),
             "autoplay": self.autoplay(),
+            "profile": self.with_library(|l| json!({
+                "artists": l.profile.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+                "youtube": l.profile.youtube.as_ref().map(|y| json!({
+                    "browser": y.browser,
+                    "liked": y.liked.len(),
+                    "mixes": y.mixes.iter().map(|m| m.tracks.len()).collect::<Vec<_>>(),
+                })),
+            })),
+            "youtubeError": self.youtube_error(),
         })
     }
 
@@ -1636,6 +1852,13 @@ fn played_key(artist: &str, title: &str) -> String {
 }
 
 /// For the queue item ids: a 64-bit random, hex-encoded.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn rand_id() -> u64 {
     use std::time::SystemTime;
     // Mix the system clock with the thread id, enough entropy for a per-

@@ -721,8 +721,16 @@ impl Smoke {
                     "playlist" => core.music_ui.go(Screen::Playlist(id)),
                     "busca" => core.music_ui.go(Screen::Search(value.to_owned())),
                     "curtidas" => core.music_ui.go(Screen::Liked),
+                    "perfil" => core.music_ui.go(Screen::Profile),
+                    "emalta" => core.music_ui.go(Screen::Charts),
                     _ => core.music_ui.go(Screen::Home),
                 }
+            }
+            // musica-youtube:<browser>: "Conectar YouTube" (auto: the first
+            // browser that works).
+            ("musica-youtube", b) => {
+                let b = (b != "auto").then(|| b.to_owned());
+                core.music.connect_youtube(b, false);
             }
             // musica-pular:<seconds>: the time bar clicked there.
             ("musica-pular", secs) => core.music.seek(secs.parse().unwrap_or(0.0)),

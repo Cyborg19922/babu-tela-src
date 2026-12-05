@@ -266,6 +266,90 @@ pub async fn radio(artist_id: u64, name: &str) -> Result<Vec<Found>, String> {
     Ok(list(&get(url(&format!("artist/{id}/radio"), &[("limit", "40")])?).await?, track))
 }
 
+/// What the profile suggests: songs like its artists', and artists like
+/// them.
+#[derive(Clone, Debug, Default)]
+pub struct ForYou {
+    pub tracks: Vec<Found>,
+    pub artists: Vec<Artist>,
+}
+
+/// Suggestions from the profile's artists (`seeds`: Deezer id and name):
+/// their radios mixed a few songs at a time, and artists like the first
+/// ones (none of `seeds`). The songs whose key is in `skip` (played
+/// lately) are left out.
+pub async fn for_you(seeds: Vec<(u64, String)>, skip: Vec<String>) -> Result<ForYou, String> {
+    if seeds.is_empty() {
+        return Ok(ForYou::default());
+    }
+    let radios: Vec<_> = seeds
+        .iter()
+        .take(8)
+        .cloned()
+        .map(|(id, name)| tokio::spawn(async move { radio(id, &name).await }))
+        .collect();
+    let related: Vec<_> = seeds
+        .iter()
+        .filter(|(id, _)| *id > 0)
+        .take(4)
+        .map(|(id, _)| {
+            let u = url(&format!("artist/{id}/related"), &[("limit", "10")]);
+            tokio::spawn(async move { get(u?).await.map(|v| list(&v, artist)) })
+        })
+        .collect();
+    let mut lists = Vec::new();
+    let mut failed = None;
+    for r in radios {
+        match r.await.map_err(|e| e.to_string()).and_then(|x| x) {
+            Ok(l) => lists.push(l),
+            Err(e) => failed = Some(e),
+        }
+    }
+    if lists.is_empty()
+        && let Some(e) = failed
+    {
+        return Err(e);
+    }
+    // Round robin: a song of each artist's radio in turn.
+    let mut tracks: Vec<Found> = Vec::new();
+    let mut seen: Vec<String> = skip;
+    for i in 0..40 {
+        for l in &lists {
+            if let Some(t) = l.get(i)
+                && !seen.contains(&t.key())
+            {
+                seen.push(t.key());
+                tracks.push(t.clone());
+            }
+        }
+        if tracks.len() >= 40 {
+            break;
+        }
+    }
+    let mut artists: Vec<Artist> = Vec::new();
+    let lists: Vec<Vec<Artist>> = {
+        let mut out = Vec::new();
+        for r in related {
+            if let Ok(Ok(l)) = r.await {
+                out.push(l);
+            }
+        }
+        out
+    };
+    for i in 0..10 {
+        for l in &lists {
+            if let Some(a) = l.get(i)
+                && !seeds.iter().any(|(id, n)| *id == a.id || n.eq_ignore_ascii_case(&a.name))
+                && !artists.iter().any(|b| b.id == a.id)
+            {
+                artists.push(a.clone());
+            }
+        }
+    }
+    artists.truncate(16);
+    Ok(ForYou { tracks, artists })
+}
+
 trait Pipe: Sized {
     fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
         f(self)

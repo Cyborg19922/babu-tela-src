@@ -44,7 +44,14 @@ const SIDE_W_SLIM: f32 = 272.0;
 /// A page of the music window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Screen {
+    /// "Para você": suggestions from the profile.
     Home,
+    /// Deezer's charts ("Em alta").
+    Charts,
+    /// The profile: artists picked, the YouTube account.
+    Profile,
+    /// The songs liked on YouTube.
+    YouTubeLiked,
     Search(String),
     Artist(u64),
     Album(u64),
@@ -94,6 +101,10 @@ pub struct MusicUi {
     /// deletes it).
     deleting: Option<u64>,
     to_top: bool,
+    /// The profile's field to find artists.
+    profile_field: String,
+    /// The browser chosen for YouTube (`None`: the first that works).
+    browser: Option<String>,
 }
 
 impl Default for MusicUi {
@@ -107,6 +118,8 @@ impl Default for MusicUi {
             focus_name: false,
             deleting: None,
             to_top: false,
+            profile_field: String::new(),
+            browser: None,
         }
     }
 }
@@ -359,6 +372,12 @@ fn nav(ui: &mut Ui, core: &mut Core, here: &Here, slim: bool, acts: &mut Acts) {
         slim,
     ) {
         acts.later(|c| c.music_focus = true);
+    }
+    if nav_item(ui, Icon::Star, t!("music.charts"), cur == Screen::Charts, None, slim) {
+        acts.later(|c| c.music_ui.go(Screen::Charts));
+    }
+    if nav_item(ui, Icon::User, t!("music.profile"), cur == Screen::Profile, None, slim) {
+        acts.later(|c| c.music_ui.go(Screen::Profile));
     }
     ui.add_space(16.0);
     ui.horizontal(|ui| {
@@ -717,12 +736,12 @@ fn note(ui: &mut Ui, text: &str, color: Color32) {
 
 fn show_screen(ui: &mut Ui, core: &mut Core, screen: &Screen, here: &Here, acts: &mut Acts) {
     let page = match screen {
-        Screen::Home => Some(Page::Home),
+        Screen::Charts => Some(Page::Home),
         Screen::Search(q) => Some(Page::Search(q.clone())),
         Screen::Artist(id) => Some(Page::Artist(*id)),
         Screen::Album(id) => Some(Page::Album(*id)),
         Screen::Playlist(id) => Some(Page::Playlist(*id)),
-        Screen::Liked | Screen::History | Screen::Mine(_) => None,
+        Screen::Home | Screen::Profile | Screen::YouTubeLiked | Screen::Liked | Screen::History | Screen::Mine(_) => None,
     };
     if let Some(page) = page {
         let state = core.music.page(&page);
@@ -743,7 +762,8 @@ fn show_screen(ui: &mut Ui, core: &mut Core, screen: &Screen, here: &Here, acts:
             return;
         };
         match data {
-            Loaded::Home(h) => home(ui, core, &h, here, acts),
+            Loaded::Home(h) => charts(ui, core, &h, here, acts),
+            Loaded::ForYou(_) => {}
             Loaded::Search(r) => {
                 let q = match screen {
                     Screen::Search(q) => q.as_str(),
@@ -758,6 +778,9 @@ fn show_screen(ui: &mut Ui, core: &mut Core, screen: &Screen, here: &Here, acts:
         return;
     }
     match screen {
+        Screen::Home => home(ui, core, here, acts),
+        Screen::Profile => profile(ui, core, acts),
+        Screen::YouTubeLiked => youtube_liked(ui, core, here, acts),
         Screen::Liked => liked(ui, core, here, acts),
         Screen::History => history(ui, core, here, acts),
         Screen::Mine(id) => mine(ui, core, *id, here, acts),
@@ -765,21 +788,16 @@ fn show_screen(ui: &mut Ui, core: &mut Core, screen: &Screen, here: &Here, acts:
     }
 }
 
-fn home(ui: &mut Ui, core: &Core, h: &catalog::Home, here: &Here, acts: &mut Acts) {
+fn charts(ui: &mut Ui, core: &Core, h: &catalog::Home, here: &Here, acts: &mut Acts) {
     ui.label(
-        egui::RichText::new(t!("music.home"))
+        egui::RichText::new(t!("music.charts"))
             .font(theme::bold(28.0))
             .color(TEXT()),
     );
     ui.add_space(6.0);
-    let recent: Vec<Found> = core.music.with_library(|l| l.history.iter().take(16).cloned().collect());
-    if !recent.is_empty() {
-        section(ui, t!("music.recent"));
-        song_cards(ui, core, &recent, 1, here, acts);
-    }
     if !h.tracks.is_empty() {
         section(ui, t!("music.top_songs"));
-        track_list(ui, core, &h.tracks[..h.tracks.len().min(10)], Rows::Cover, here, acts);
+        track_list(ui, core, &h.tracks, Rows::Cover, here, acts);
     }
     if !h.albums.is_empty() {
         section(ui, t!("music.top_albums"));
@@ -792,6 +810,347 @@ fn home(ui: &mut Ui, core: &Core, h: &catalog::Home, here: &Here, acts: &mut Act
     if !h.playlists.is_empty() {
         section(ui, t!("music.top_playlists"));
         playlist_cards(ui, core, &h.playlists, 1, acts);
+    }
+}
+
+/// "Para você": what played lately, YouTube's mixes for the account, songs
+/// and artists like the profile's, and the songs liked on YouTube. With no
+/// profile yet, the way to make one.
+fn home(ui: &mut Ui, core: &Core, here: &Here, acts: &mut Acts) {
+    core.music.refresh_youtube_if_old();
+    ui.label(
+        egui::RichText::new(t!("music.for_you"))
+            .font(theme::bold(28.0))
+            .color(TEXT()),
+    );
+    ui.add_space(6.0);
+    let (has_taste, artists, youtube, recent) = core.music.with_library(|l| {
+        (
+            !l.seeds(1).is_empty() || l.profile.youtube.is_some(),
+            l.profile.artists.clone(),
+            l.profile.youtube.clone(),
+            l.history.iter().take(16).cloned().collect::<Vec<_>>(),
+        )
+    });
+    if !has_taste {
+        onboarding(ui, acts);
+        return;
+    }
+    if !recent.is_empty() {
+        section(ui, t!("music.recent"));
+        song_cards(ui, core, &recent, 1, here, acts);
+    }
+    match &youtube {
+        Some(y) if !y.mixes.is_empty() => {
+            section(ui, t!("music.your_mixes"));
+            mix_cards(ui, core, &y.mixes, here, acts);
+        }
+        _ if core.music.youtube_busy() => {
+            section(ui, t!("music.your_mixes"));
+            ui.horizontal(|ui| {
+                ui.spinner();
+                widgets::sub(ui, t!("music.youtube_reading"));
+            });
+        }
+        _ => {}
+    }
+    let page = core.music.for_you_page();
+    let state = core.music.page(&page);
+    match (&state.data, &state.error) {
+        (Some(Loaded::ForYou(f)), _) => {
+            if !f.tracks.is_empty() {
+                section(ui, t!("music.songs_for_you"));
+                track_list(ui, core, &f.tracks[..f.tracks.len().min(15)], Rows::Cover, here, acts);
+            }
+            if !f.artists.is_empty() {
+                section(ui, t!("music.artists_for_you"));
+                artist_cards(ui, core, &f.artists, 1, here, acts);
+            }
+        }
+        (_, Some(e)) => {
+            section(ui, t!("music.songs_for_you"));
+            widgets::sub(ui, e);
+            if Button::ghost(t!("music.retry")).small().show(ui).clicked() {
+                acts.later(move |c| c.music.reload(&page));
+            }
+        }
+        _ => {
+            section(ui, t!("music.songs_for_you"));
+            ui.horizontal(|ui| {
+                ui.spinner();
+                widgets::sub(ui, t!("music.loading"));
+            });
+        }
+    }
+    let mine: Vec<catalog::Artist> = artists
+        .iter()
+        .filter(|a| a.id > 0)
+        .map(|a| catalog::Artist {
+            id: a.id,
+            name: a.name.clone(),
+            picture_url: a.picture_url.clone(),
+            fans: 0,
+        })
+        .collect();
+    if !mine.is_empty() {
+        section(ui, t!("music.your_artists"));
+        artist_cards(ui, core, &mine, 1, here, acts);
+    }
+    if let Some(y) = &youtube
+        && !y.liked.is_empty()
+    {
+        ui.horizontal(|ui| {
+            section(ui, t!("music.youtube_liked"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Button::ghost(t!("music.see_all")).small().show(ui).clicked() {
+                    acts.later(|c| c.music_ui.go(Screen::YouTubeLiked));
+                }
+            });
+        });
+        song_cards(ui, core, &y.liked, 1, here, acts);
+    }
+}
+
+/// With no profile yet: what it is for, and the way to it.
+fn onboarding(ui: &mut Ui, acts: &mut Acts) {
+    ui.add_space(10.0);
+    Frame::new()
+        .fill(BG3())
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::same(22))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(96.0), Sense::hover());
+                paint_badge(ui, r, Icon::User);
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(t!("music.onboarding_title"))
+                            .font(theme::bold(20.0))
+                            .color(TEXT()),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(t!("music.onboarding_text")).color(MUTED()));
+                    ui.add_space(10.0);
+                    if Button::primary(t!("music.onboarding_go")).show(ui).clicked() {
+                        acts.later(|c| c.music_ui.go(Screen::Profile));
+                    }
+                });
+            });
+        });
+}
+
+/// YouTube's mixes for the account, as cards: a click plays the mix.
+fn mix_cards(ui: &mut Ui, core: &Core, mixes: &[crate::music::library::Mix], here: &Here, acts: &mut Acts) {
+    grid(ui, mixes, 1, |ui, _, mix, side| {
+        let title = tf!("music.mix_of", name = mix.seed.artist);
+        let sub = tf!("music.n_songs", n = mix.tracks.len() + 1);
+        let (clicked, _) = card(ui, core, mix.seed.cover_url.as_deref(), false, &title, &sub, side, true);
+        if clicked {
+            let mut list = vec![mix.seed.clone()];
+            list.extend(mix.tracks.iter().cloned());
+            play_list(acts, list, here);
+        }
+    });
+}
+
+/// The profile: the YouTube account (connect, update, disconnect) and the
+/// artists the suggestions start from (picked here, or found in what was
+/// liked on YouTube), with a field and suggestions to add more.
+fn profile(ui: &mut Ui, core: &mut Core, acts: &mut Acts) {
+    let (artists, youtube) = core
+        .music
+        .with_library(|l| (l.profile.artists.clone(), l.profile.youtube.clone()));
+    let mut sub = tf!("music.n_artists", n = artists.len());
+    if youtube.is_some() {
+        sub.push_str(" · ");
+        sub.push_str(t!("music.youtube_on"));
+    }
+    header(
+        ui,
+        |ui, r| paint_badge(ui, r, Icon::User),
+        t!("music.profile"),
+        t!("music.your_profile"),
+        None,
+        &sub,
+        acts,
+    );
+    // The YouTube account.
+    section(ui, "YouTube");
+    let busy = core.music.youtube_busy();
+    match &youtube {
+        Some(y) => {
+            widgets::sub(
+                ui,
+                &tf!(
+                    "music.youtube_linked",
+                    b = crate::music::youtube::pretty(&y.browser),
+                    n = y.liked.len(),
+                    m = y.mixes.len(),
+                    when = ago(y.updated)
+                ),
+            );
+            ui.add_space(8.0);
+            let browser = y.browser.clone();
+            ui.horizontal(|ui| {
+                if Button::ghost(t!("music.youtube_update")).enabled(!busy).show(ui).clicked() {
+                    acts.later(move |c| c.music.connect_youtube(Some(browser), false));
+                }
+                if Button::ghost(t!("music.youtube_liked")).show(ui).clicked() {
+                    acts.later(|c| c.music_ui.go(Screen::YouTubeLiked));
+                }
+                if Button::ghost(t!("music.youtube_disconnect")).enabled(!busy).show(ui).clicked() {
+                    acts.later(|c| c.music.disconnect_youtube());
+                }
+            });
+        }
+        None => {
+            widgets::sub(ui, t!("music.youtube_explain"));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                let chosen = core.music_ui.browser.clone();
+                if chip(ui, t!("music.browser_auto"), chosen.is_none()) {
+                    acts.later(|c| c.music_ui.browser = None);
+                }
+                for b in crate::music::youtube::BROWSERS {
+                    if chip(ui, crate::music::youtube::pretty(b), chosen.as_deref() == Some(*b)) {
+                        acts.later(move |c| c.music_ui.browser = Some((*b).to_owned()));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let chosen = core.music_ui.browser.clone();
+            if Button::primary(t!("music.youtube_connect")).enabled(!busy).show(ui).clicked() {
+                acts.later(move |c| c.music.connect_youtube(chosen, false));
+            }
+            ui.add_space(4.0);
+            note(ui, t!("music.youtube_browsers_note"), MUTED());
+        }
+    }
+    if busy {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            widgets::sub(ui, t!("music.youtube_reading"));
+        });
+    }
+    if let Some(e) = core.music.youtube_error() {
+        ui.add_space(6.0);
+        note(ui, &tf!("music.youtube_failed", e = e), DANGER);
+    }
+    // The artists.
+    section(ui, t!("music.your_artists"));
+    if artists.is_empty() {
+        widgets::sub(ui, t!("music.no_artists"));
+    } else {
+        grid(ui, &artists, 20, |ui, _, a, side| {
+            let at = ui.cursor().min;
+            let sub = if a.from_youtube {
+                t!("music.from_youtube")
+            } else {
+                t!("music.picked")
+            };
+            let (clicked, _) = card(ui, core, a.picture_url.as_deref(), true, &a.name, sub, side, false);
+            let x = Rect::from_center_size(at + vec2(side - 16.0, 16.0), Vec2::splat(28.0));
+            ui.painter().circle_filled(x.center(), 14.0, BG1());
+            if icon_at(ui, Id::unique(("music-profile-x", a.id, a.name.as_str())), x, Icon::X, TEXT(), t!("music.profile_remove")) {
+                let (id, name) = (a.id, a.name.clone());
+                acts.later(move |c| c.music.remove_from_profile(id, &name));
+            } else if clicked && a.id > 0 {
+                let id = a.id;
+                acts.later(move |c| c.music_ui.go(Screen::Artist(id)));
+            }
+        });
+    }
+    // Adding artists: a field, and suggestions.
+    section(ui, t!("music.add_artists"));
+    let resp = ui.add(
+        TextEdit::singleline(&mut core.music_ui.profile_field)
+            .hint_text(t!("music.find_artist"))
+            .desired_width(ui.available_width().min(420.0))
+            .margin(Margin::symmetric(14, 10))
+            .background_color(BG1())
+            .font(theme::body()),
+    );
+    if resp.changed() {
+        let text = core.music_ui.profile_field.clone();
+        acts.later(move |c| c.music.suggest(&text));
+    }
+    ui.add_space(10.0);
+    let typed = core.music_ui.profile_field.trim().to_owned();
+    let suggest = core.music.suggest_view();
+    let have = |a: &catalog::Artist| artists.iter().any(|p| (a.id > 0 && p.id == a.id) || p.name.eq_ignore_ascii_case(&a.name));
+    let found: Vec<catalog::Artist> = if !typed.is_empty() && suggest.query == typed {
+        suggest.artists.clone()
+    } else {
+        // Like the profile's (once it has some), or the most played now.
+        let page = core.music.for_you_page();
+        let mut list = match core.music.page(&page).data {
+            Some(Loaded::ForYou(f)) if !f.artists.is_empty() => f.artists.clone(),
+            _ => Vec::new(),
+        };
+        if list.is_empty()
+            && let Some(Loaded::Home(h)) = core.music.page(&Page::Home).data
+        {
+            list = h.artists.clone();
+        }
+        list
+    };
+    let found: Vec<catalog::Artist> = found.into_iter().filter(|a| !have(a)).collect();
+    if typed.is_empty() && !found.is_empty() {
+        note(ui, t!("music.suggested_artists"), MUTED());
+        ui.add_space(6.0);
+    }
+    grid(ui, &found, 3, |ui, _, a, side| {
+        let at = ui.cursor().min;
+        let (clicked, _) = card(ui, core, a.picture_url.as_deref(), true, &a.name, t!("music.add_to_profile"), side, false);
+        let plus = Rect::from_center_size(at + vec2(side - 18.0, side - 18.0), Vec2::splat(34.0));
+        widgets::paint_gradient(ui, plus, CornerRadius::same(17), 1.0);
+        Icon::Plus
+            .image(18.0, ACCENT_INK())
+            .paint_at(ui, Rect::from_center_size(plus.center(), Vec2::splat(18.0)));
+        if clicked {
+            let a = a.clone();
+            acts.later(move |c| c.music.add_to_profile(&a));
+        }
+    });
+}
+
+/// The songs liked on YouTube.
+fn youtube_liked(ui: &mut Ui, core: &Core, here: &Here, acts: &mut Acts) {
+    let songs: Vec<Found> = core
+        .music
+        .with_library(|l| l.profile.youtube.as_ref().map(|y| y.liked.clone()).unwrap_or_default());
+    header(
+        ui,
+        |ui, r| paint_badge(ui, r, Icon::HeartOn),
+        "YouTube",
+        t!("music.youtube_liked"),
+        None,
+        &tf!("music.n_songs", n = songs.len()),
+        acts,
+    );
+    play_row(ui, &songs, here, acts, |_, _| {});
+    if songs.is_empty() {
+        widgets::sub(ui, t!("music.youtube_none"));
+    }
+    track_list(ui, core, &songs, Rows::Cover, here, acts);
+}
+
+/// "há 3 horas": how long ago a moment (seconds since 1970) was.
+fn ago(secs: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let d = now.saturating_sub(secs);
+    match d {
+        0..=119 => t!("music.just_now").to_owned(),
+        120..=7199 => tf!("music.minutes_ago", n = d / 60),
+        7200..=172_799 => tf!("music.hours_ago", n = d / 3600),
+        _ => tf!("music.days_ago", n = d / 86_400),
     }
 }
 
@@ -881,10 +1240,27 @@ fn artist(ui: &mut Ui, core: &Core, a: &catalog::ArtistPage, here: &Here, acts: 
         acts,
     );
     let (id, name) = (a.artist.id, a.artist.name.clone());
+    let in_profile = core.music.with_library(|l| l.profile.has(id));
+    let who = a.artist.clone();
     play_row(ui, &a.top, here, acts, |ui, acts| {
         if Button::ghost(t!("music.start_radio")).show(ui).clicked() {
             let by = here.name.clone();
+            let name = name.clone();
             acts.later(move |c| c.music.start_radio(None, id, name, by));
+        }
+        let label = if in_profile {
+            t!("music.in_profile")
+        } else {
+            t!("music.add_to_profile")
+        };
+        if Button::ghost(label).show(ui).clicked() {
+            acts.later(move |c| {
+                if in_profile {
+                    c.music.remove_from_profile(who.id, &who.name);
+                } else {
+                    c.music.add_to_profile(&who);
+                }
+            });
         }
     });
     if !a.top.is_empty() {
@@ -2179,6 +2555,7 @@ fn paint_cover(ui: &Ui, core: &Core, url: Option<&str>, rect: Rect, radius: u8) 
     match tex {
         Some(tex) => {
             egui::Image::new((tex.id(), rect.size()))
+                .uv(square_uv(tex.size(), url.is_some_and(|u| u.contains("i.ytimg.com"))))
                 .corner_radius(CornerRadius::same(radius))
                 .paint_at(ui, rect);
         }
@@ -2193,6 +2570,20 @@ fn paint_cover(ui: &Ui, core: &Core, url: Option<&str>, rect: Rect, radius: u8) 
             );
         }
     }
+}
+
+/// The middle square of a picture (a YouTube one: of its 16:9 part, the
+/// 4:3 picture having bars above and below).
+fn square_uv(size: [usize; 2], youtube: bool) -> Rect {
+    let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let content_h = if youtube && (w / h - 4.0 / 3.0).abs() < 0.05 {
+        w * 9.0 / 16.0
+    } else {
+        h
+    };
+    let side = w.min(content_h);
+    let (u, v) = ((w - side) / 2.0 / w, (h - side) / 2.0 / h);
+    Rect::from_min_max(pos2(u, v), pos2(1.0 - u, 1.0 - v))
 }
 
 /// The cover as a texture, made once and kept in egui's memory by its URL.
