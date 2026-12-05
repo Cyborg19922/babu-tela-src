@@ -926,6 +926,8 @@ pub struct Core {
     pub music_field: String,
     /// Its field takes the keyboard on the next frame.
     pub music_focus: bool,
+    /// Where the music window is (its page, back/forward, menus).
+    pub music_ui: crate::ui::music::MusicUi,
     /// For the tests' pictures: scrolls the open dialog down this far on
     /// the next frame.
     pub modal_scroll: Option<f32>,
@@ -1161,6 +1163,7 @@ impl Core {
             Some(sounds.clone()),
         );
         music.set_personal_volume(prefs.music_volume());
+        music.load_library(&shell.path("musica.json"));
         let mut voice = Voice::new(
             rt.clone(),
             api.clone(),
@@ -1330,6 +1333,7 @@ impl Core {
             music_suggest_open: false,
             music_field: String::new(),
             music_focus: false,
+            music_ui: Default::default(),
             modal_scroll: None,
             pop: None,
             toasts: Vec::new(),
@@ -3530,7 +3534,7 @@ impl Core {
         self.music_window = true;
         self.music_focus = true;
         self.music.prepare();
-        self.music.load_chart();
+        self.music.page(&crate::music::Page::Home);
     }
 
     pub fn close_music(&mut self) {

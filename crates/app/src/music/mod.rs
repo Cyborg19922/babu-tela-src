@@ -14,12 +14,13 @@
 pub mod catalog;
 pub mod extractor;
 pub mod innertube;
+pub mod library;
 pub mod queue;
 pub mod stream;
 pub mod ytdlp;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -102,11 +103,22 @@ pub struct Music {
     /// How long the last song added here took (for the tests' report).
     timing: Mutex<Timing>,
 
-    /// The last search by name (the music window's results).
-    search: Mutex<Search>,
-    /// Deezer's chart, the music window's "Em alta" (loaded once, when the
-    /// window first opens).
-    chart: Mutex<Search>,
+    /// The catalog's pages the music window showed (Home, a search, an
+    /// artist, an album, a playlist), kept while the app is open.
+    pages: Mutex<HashMap<Page, PageState>>,
+    /// The liked songs, the playlists made here and the history.
+    library: Mutex<library::Library>,
+    /// `Repeat` as a number: what happens when a song ends.
+    repeat: AtomicU8,
+    /// The next song is picked at random from what comes next.
+    shuffle: AtomicBool,
+    /// The songs that played before this one, for "Anterior".
+    back: Mutex<Vec<catalog::Found>>,
+    /// Where the next start of a song begins (a seek): its id and second.
+    seek_from: Mutex<Option<(String, f64)>>,
+    /// The next skip of the song playing now does not go to `back` (it is
+    /// "Anterior" taking its place).
+    quiet_skip: AtomicBool,
     /// The covers seen so far, by address: `None` while one comes, or when
     /// it did not.
     covers: Mutex<HashMap<String, Option<Arc<egui::ColorImage>>>>,
@@ -138,19 +150,59 @@ pub struct Suggest {
     turn: u64,
 }
 
-/// A search by name and what it found, for the music modal.
-#[derive(Clone, Default)]
-pub struct Search {
-    /// What was searched for.
-    pub query: String,
-    /// Waiting for Deezer.
-    pub busy: bool,
-    pub found: Vec<catalog::Found>,
-    /// Why nothing came (shown under the field).
-    pub error: Option<String>,
-    /// Bumped with each search: a slow answer to an older one is dropped.
-    turn: u64,
+/// A page of the catalog the music window shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Page {
+    Home,
+    Search(String),
+    Artist(u64),
+    Album(u64),
+    Playlist(u64),
 }
+
+/// What a page brought.
+#[derive(Clone)]
+pub enum Loaded {
+    Home(Arc<catalog::Home>),
+    Search(Arc<catalog::Results>),
+    Artist(Arc<catalog::ArtistPage>),
+    Album(Arc<catalog::AlbumPage>),
+    Playlist(Arc<catalog::PlaylistPage>),
+}
+
+/// A page as the window draws it: coming, failed, or here.
+#[derive(Clone, Default)]
+pub struct PageState {
+    pub busy: bool,
+    pub error: Option<String>,
+    pub data: Option<Loaded>,
+}
+
+/// What happens when a song ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    /// The next one plays (or the radio's).
+    Off,
+    /// It goes to the end of the queue again.
+    All,
+    /// It plays again.
+    One,
+}
+
+/// Where a song added goes in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// At the end.
+    End,
+    /// Right after the song playing now.
+    Next,
+    /// In place of the song playing now.
+    Now,
+}
+
+/// A song from the catalog in the queue: its address says what to look up
+/// on YouTube when it is about to play (`Music::extracted_for`).
+const CATALOG: &str = "babutela-busca:";
 
 /// Where a song added on this PC comes from.
 enum Source {
@@ -209,8 +261,13 @@ impl Music {
             tickets: AtomicU64::new(0),
             order: tokio::sync::watch::Sender::new(0),
             timing: Mutex::new(Timing::default()),
-            search: Mutex::new(Search::default()),
-            chart: Mutex::new(Search::default()),
+            pages: Mutex::new(HashMap::new()),
+            library: Mutex::new(library::Library::default()),
+            repeat: AtomicU8::new(0),
+            shuffle: AtomicBool::new(false),
+            back: Mutex::new(Vec::new()),
+            seek_from: Mutex::new(None),
+            quiet_skip: AtomicBool::new(false),
             covers: Mutex::new(HashMap::new()),
             suggest: Mutex::new(Suggest::default()),
             sounds,
@@ -416,7 +473,34 @@ impl Music {
     /// A music message arrived from someone else: apply it, and update the
     /// DJ player if the queue head changed.
     pub fn arrived(self: &Arc<Music>, _uid: i64, msg: &Value) {
+        let head_before = self.queue.now_playing().map(|i| i.id);
         if self.queue.apply(msg) {
+            match msg["t"].as_str() {
+                // Someone moved the song along: its DJ starts it there.
+                Some("m-seek") => {
+                    if let (Some(now), Some(at)) = (self.queue.now_playing(), msg["at"].as_f64())
+                        && now.by == self.who()
+                    {
+                        self.restart_at(&now.id, at);
+                    }
+                }
+                Some("m-start") => {
+                    if let Some(now) = self.queue.now_playing()
+                        && msg["at"].as_f64().unwrap_or(0.0) == 0.0
+                    {
+                        self.remember(&now);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(gone) = head_before
+                && self.queue.now_playing().map(|i| i.id).as_ref() != Some(&gone)
+            {
+                self.cached
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&gone);
+            }
             self.sync_dj();
             self.ctx.request_repaint();
         }
@@ -433,14 +517,81 @@ impl Music {
         self.add(Source::Link(url), by_name);
     }
 
-    /// Puts a song picked in the search in the queue: its video on YouTube
-    /// is found first, then it goes like a pasted link.
-    pub fn add_found(self: &Arc<Music>, found: catalog::Found, by_name: String) {
-        self.add(Source::Found(found), by_name);
+    /// Puts songs from the catalog (or the library) in the queue at once,
+    /// in their order: at the end, next, or in place of the one playing.
+    /// Their videos are looked up when each is about to play.
+    pub fn play_many(self: &Arc<Music>, songs: Vec<catalog::Found>, place: Place, by_name: String) {
+        if songs.is_empty() {
+            return;
+        }
+        let items: Vec<Item> = songs.iter().map(|f| self.item_of(f, &by_name)).collect();
+        let head = self.queue.now_playing();
+        match (place, head) {
+            (Place::End, _) | (_, None) => {
+                for item in items {
+                    self.post(item, None, Place::End);
+                }
+            }
+            (Place::Next | Place::Now, Some(head)) => {
+                // Each goes right after the one playing: the last first.
+                for item in items.into_iter().rev() {
+                    self.post(item, None, Place::Next);
+                }
+                if place == Place::Now {
+                    self.skip(&head.id);
+                }
+            }
+        }
+    }
+
+    /// The song as the queue keeps it, its video looked up later.
+    fn item_of(&self, f: &catalog::Found, by_name: &str) -> Item {
+        let me = self.who();
+        Item {
+            id: format!("{}-{:016x}", me, rand_id()),
+            url: match &f.link {
+                Some(link) => link.clone(),
+                None => format!("{CATALOG}{}", serde_json::to_string(f).unwrap_or_default()),
+            },
+            title: f.title.clone(),
+            uploader: Some(f.artist.clone()).filter(|a| !a.is_empty()),
+            duration: (f.duration > 0).then_some(f.duration),
+            service: "YouTube".to_owned(),
+            by: me,
+            by_name: by_name.to_owned(),
+            cover: f.cover_url.clone(),
+        }
+    }
+
+    /// The song of a queue item, as the catalog and the library know it.
+    pub fn found_of(item: &Item) -> catalog::Found {
+        if let Some(json) = item.url.strip_prefix(CATALOG)
+            && let Ok(f) = serde_json::from_str::<catalog::Found>(json)
+        {
+            return f;
+        }
+        catalog::Found {
+            title: item.title.clone(),
+            artist: artist_of(item),
+            duration: item.duration.unwrap_or(0),
+            cover_url: item.cover.clone(),
+            link: Some(item.url.clone()),
+            ..catalog::Found::default()
+        }
     }
 
     fn add(self: &Arc<Music>, source: Source, by_name: String) {
         let me = self.who();
+        // A song from the catalog goes in at once; its video is looked up
+        // when it is about to play.
+        let source = match source {
+            Source::Found(f) => {
+                let item = self.item_of(&f, &by_name);
+                self.post(item, None, Place::End);
+                return;
+            }
+            link => link,
+        };
         let call = self.call.load(Ordering::SeqCst);
         let ticket = self.tickets.fetch_add(1, Ordering::SeqCst);
         let pasted = Instant::now();
@@ -450,20 +601,7 @@ impl Music {
         self.rt.spawn(async move {
             let read = match source {
                 Source::Link(url) => this.read_song(url, by_name, me).await,
-                Source::Found(f) => {
-                    match innertube::find_video(&f.artist, &f.title, f.duration).await {
-                        Ok(url) => this.read_song(url, by_name, me).await.map(|(mut item, e)| {
-                            // The catalog's names read better than the video's.
-                            item.title = f.title.clone();
-                            item.uploader = Some(f.artist.clone());
-                            if f.cover_url.is_some() {
-                                item.cover = f.cover_url.clone();
-                            }
-                            (item, e)
-                        }),
-                        Err(e) => Err(e),
-                    }
-                }
+                Source::Found(_) => Err(String::new()),
             };
             // The ones pasted before go in first.
             let mut turn = this.order.subscribe();
@@ -482,7 +620,7 @@ impl Music {
                             fast: Some(extracted.fast),
                         };
                     }
-                    this.post(item, extracted);
+                    this.post(item, Some(extracted), Place::End);
                 }
                 Err(e) => (this.toast)(crate::tf!("music.read_failed", e = e)),
             }
@@ -521,92 +659,289 @@ impl Music {
         Ok((item, extracted))
     }
 
-    /// Looks songs up by name (Deezer's catalog); the modal shows them from
-    /// [`Music::search_view`]. An empty query clears the results.
-    pub fn search(self: &Arc<Music>, query: String) {
-        let query = query.trim().to_owned();
-        let turn = {
-            let mut s = self.search.lock().unwrap_or_else(PoisonError::into_inner);
-            s.turn += 1;
-            s.query = query.clone();
-            s.error = None;
-            s.busy = !query.is_empty();
-            if query.is_empty() {
-                s.found.clear();
+    /// "Iniciar rádio": the song (if any) and then songs like it or like the
+    /// artist play now, and the radio stays on to keep it going.
+    pub fn start_radio(
+        self: &Arc<Music>,
+        song: Option<catalog::Found>,
+        artist_id: u64,
+        artist: String,
+        by_name: String,
+    ) {
+        let this = self.clone();
+        self.rt.spawn(async move {
+            match catalog::radio(artist_id, &artist).await {
+                Ok(found) => {
+                    let first = song.as_ref().map(|s| s.key());
+                    let mut songs: Vec<catalog::Found> = song.into_iter().collect();
+                    songs.extend(found.into_iter().filter(|f| Some(f.key()) != first).take(30));
+                    if songs.is_empty() {
+                        (this.toast)(crate::t!("music.radio_empty").to_owned());
+                        return;
+                    }
+                    this.set_autoplay(true);
+                    this.play_many(songs, Place::Now, by_name);
+                }
+                Err(e) => (this.toast)(crate::tf!("music.page_failed", e = e)),
             }
-            s.turn
+        });
+    }
+
+    /// A page of the catalog: here, coming (asked the first time), or why
+    /// it did not come.
+    pub fn page(self: &Arc<Music>, page: &Page) -> PageState {
+        {
+            let mut pages = self.pages.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(state) = pages.get(page) {
+                return state.clone();
+            }
+            // Searches pile up: they go when there are many.
+            if pages.len() > 80 {
+                pages.retain(|p, _| !matches!(p, Page::Search(_)));
+            }
+            pages.insert(
+                page.clone(),
+                PageState {
+                    busy: true,
+                    ..PageState::default()
+                },
+            );
+        }
+        let (this, key) = (self.clone(), page.clone());
+        self.rt.spawn(async move {
+            let loaded = match &key {
+                Page::Home => catalog::home().await.map(|h| Loaded::Home(Arc::new(h))),
+                Page::Search(q) => catalog::search(q).await.map(|r| Loaded::Search(Arc::new(r))),
+                Page::Artist(id) => catalog::artist_page(*id).await.map(|a| Loaded::Artist(Arc::new(a))),
+                Page::Album(id) => catalog::album_page(*id).await.map(|a| Loaded::Album(Arc::new(a))),
+                Page::Playlist(id) => {
+                    catalog::playlist_page(*id).await.map(|p| Loaded::Playlist(Arc::new(p)))
+                }
+            };
+            let state = match loaded {
+                Ok(data) => PageState {
+                    busy: false,
+                    error: None,
+                    data: Some(data),
+                },
+                Err(e) => {
+                    crate::logln!("música: página {key:?}: {e}");
+                    PageState {
+                        busy: false,
+                        error: Some(crate::tf!("music.page_failed", e = e)),
+                        data: None,
+                    }
+                }
+            };
+            this.pages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, state);
+            this.ctx.request_repaint();
+        });
+        PageState {
+            busy: true,
+            ..PageState::default()
+        }
+    }
+
+    /// Asks a page again (after it failed).
+    pub fn reload(self: &Arc<Music>, page: &Page) {
+        self.pages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(page);
+        self.page(page);
+    }
+
+    /// Reads the library kept in `path` (once, as the app starts).
+    pub fn load_library(&self, path: &std::path::Path) {
+        *self.library.lock().unwrap_or_else(PoisonError::into_inner) = library::Library::load(path);
+    }
+
+    /// A look at the library.
+    pub fn with_library<R>(&self, f: impl FnOnce(&library::Library) -> R) -> R {
+        f(&self.library.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Changes the library and writes it down (off the window's thread).
+    pub fn edit_library<R>(&self, f: impl FnOnce(&mut library::Library) -> R) -> R {
+        let (r, copy) = {
+            let mut lib = self.library.lock().unwrap_or_else(PoisonError::into_inner);
+            let r = f(&mut lib);
+            (r, lib.clone())
         };
+        self.rt.spawn_blocking(move || copy.save());
         self.ctx.request_repaint();
-        if query.is_empty() {
+        r
+    }
+
+    pub fn is_liked(&self, song: &catalog::Found) -> bool {
+        self.with_library(|l| l.is_liked(song))
+    }
+
+    pub fn toggle_like(&self, song: &catalog::Found) {
+        let liked = self.edit_library(|l| l.toggle_like(song));
+        (self.toast)(
+            if liked {
+                crate::t!("music.liked")
+            } else {
+                crate::t!("music.unliked")
+            }
+            .to_owned(),
+        );
+    }
+
+    /// A song began here: in the history, and kept for the radio.
+    fn remember(&self, item: &Item) {
+        let song = Music::found_of(item);
+        {
+            let mut played = self.played.lock().unwrap_or_else(PoisonError::into_inner);
+            played.push_back(played_key(&song.artist, &song.title));
+            while played.len() > 100 {
+                played.pop_front();
+            }
+        }
+        self.edit_library(|l| l.played(&song));
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        match self.repeat.load(Ordering::Relaxed) {
+            1 => Repeat::All,
+            2 => Repeat::One,
+            _ => Repeat::Off,
+        }
+    }
+
+    /// Off, then all, then one, then off, as in the music apps.
+    pub fn cycle_repeat(&self) {
+        let next = match self.repeat() {
+            Repeat::Off => 1,
+            Repeat::All => 2,
+            Repeat::One => 0,
+        };
+        self.repeat.store(next, Ordering::Relaxed);
+        self.ctx.request_repaint();
+    }
+
+    pub fn shuffle(&self) -> bool {
+        self.shuffle.load(Ordering::Relaxed)
+    }
+
+    pub fn set_shuffle(&self, on: bool) {
+        self.shuffle.store(on, Ordering::Relaxed);
+        self.ctx.request_repaint();
+    }
+
+    /// "Próxima": the next song (a random one of what comes next with
+    /// shuffle on).
+    pub fn next(self: &Arc<Music>) {
+        let Some(head) = self.queue.now_playing() else {
+            return;
+        };
+        self.pick_random_next();
+        self.skip(&head.id);
+    }
+
+    /// With shuffle on, a random one of what comes next goes first.
+    fn pick_random_next(&self) {
+        if !self.shuffle() {
             return;
         }
-        let this = self.clone();
-        self.rt.spawn(async move {
-            let result = catalog::search(&query).await;
-            let mut s = this.search.lock().unwrap_or_else(PoisonError::into_inner);
-            if s.turn != turn {
-                return; // a newer search took its place
-            }
-            s.busy = false;
-            match result {
-                Ok(found) if found.is_empty() => {
-                    s.found.clear();
-                    s.error = Some(crate::t!("music.search_none").to_owned());
-                }
-                Ok(found) => s.found = found,
-                Err(e) => {
-                    crate::logln!("música: busca \"{query}\": {e}");
-                    s.found.clear();
-                    s.error = Some(crate::tf!("music.search_failed", e = e));
-                }
-            }
-            drop(s);
-            this.ctx.request_repaint();
-        });
-    }
-
-    /// The last search and what it found.
-    pub fn search_view(&self) -> Search {
-        self.search
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Deezer's chart, as [`Music::load_chart`] left it.
-    pub fn chart_view(&self) -> Search {
-        self.chart
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Fetches Deezer's chart for the music window, unless it is here or
-    /// coming. After a failure, the next opening of the window tries again.
-    pub fn load_chart(self: &Arc<Music>) {
-        {
-            let mut c = self.chart.lock().unwrap_or_else(PoisonError::into_inner);
-            if c.busy || !c.found.is_empty() {
-                return;
-            }
-            c.busy = true;
-            c.error = None;
+        let mut ids = self.queue.next_ids();
+        if ids.len() < 2 {
+            return;
         }
-        let this = self.clone();
-        self.rt.spawn(async move {
-            let result = catalog::chart().await;
-            let mut c = this.chart.lock().unwrap_or_else(PoisonError::into_inner);
-            c.busy = false;
-            match result {
-                Ok(found) => c.found = found,
-                Err(e) => {
-                    crate::logln!("música: em alta: {e}");
-                    c.error = Some(crate::tf!("music.chart_failed", e = e));
-                }
+        let pick = (rand_id() % ids.len() as u64) as usize;
+        let first = ids.remove(pick);
+        ids.insert(0, first);
+        if self.queue.set_order(&ids) {
+            self.broadcast(queue::order_message(&ids));
+        }
+    }
+
+    /// "Anterior": a song well begun starts over; one just begun gives way
+    /// to the one that played before it (and comes right after it again).
+    pub fn previous(self: &Arc<Music>) {
+        let view = self.queue.view();
+        let Some(head) = view.items.front().cloned() else {
+            return;
+        };
+        let before = if view.elapsed < 3.0 {
+            self.back.lock().unwrap_or_else(PoisonError::into_inner).pop()
+        } else {
+            None
+        };
+        let Some(before) = before else {
+            self.seek(0.0);
+            return;
+        };
+        let by_name = head.by_name.clone();
+        let again = self.item_of(&Music::found_of(&head), &by_name);
+        self.post(again, None, Place::Next);
+        let before = self.item_of(&before, &by_name);
+        self.post(before, None, Place::Next);
+        self.quiet_skip.store(true, Ordering::SeqCst);
+        self.skip(&head.id);
+        self.quiet_skip.store(false, Ordering::SeqCst);
+    }
+
+    /// Moves the song playing now to `at` seconds, here and for everyone;
+    /// its DJ starts it there.
+    pub fn seek(self: &Arc<Music>, at: f64) {
+        let Some(head) = self.queue.now_playing() else {
+            return;
+        };
+        let at = at.max(0.0);
+        if self.queue.seek(&head.id, at) {
+            self.broadcast(queue::seek_message(&head.id, at));
+            if head.by == self.who() {
+                self.restart_at(&head.id, at);
             }
-            drop(c);
-            this.ctx.request_repaint();
-        });
+            self.ctx.request_repaint();
+        }
+    }
+
+    fn restart_at(self: &Arc<Music>, id: &str, at: f64) {
+        *self.seek_from.lock().unwrap_or_else(PoisonError::into_inner) = Some((id.to_owned(), at));
+        self.stop_dj();
+        self.sync_dj();
+    }
+
+    /// Where a song starting now begins: 0, or where a seek put it.
+    fn take_seek(&self, id: &str) -> f64 {
+        let mut s = self.seek_from.lock().unwrap_or_else(PoisonError::into_inner);
+        match s.take() {
+            Some((sid, at)) if sid == id => at,
+            other => {
+                *s = other;
+                0.0
+            }
+        }
+    }
+
+    /// Moves a song of what comes next one place up or down, for everyone.
+    pub fn move_in_queue(self: &Arc<Music>, id: &str, up: bool) {
+        let mut ids = self.queue.next_ids();
+        let Some(i) = ids.iter().position(|x| x == id) else {
+            return;
+        };
+        let to = if up { i.checked_sub(1) } else { Some(i + 1) };
+        let Some(to) = to.filter(|t| *t < ids.len()) else {
+            return;
+        };
+        ids.swap(i, to);
+        if self.queue.set_order(&ids) {
+            self.broadcast(queue::order_message(&ids));
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Takes out everything that comes next (the song playing goes on).
+    pub fn clear_next(self: &Arc<Music>) {
+        for id in self.queue.next_ids() {
+            self.skip(&id);
+        }
     }
 
     /// The cover at `url`, once it is here. The first ask fetches it (only
@@ -632,26 +967,52 @@ impl Music {
         None
     }
 
-    /// Puts a song read here in the queue, here and for everyone.
-    fn post(self: &Arc<Music>, item: Item, extracted: extractor::Extracted) {
-        // Keep what yt-dlp said around for `start_dj`, so it does not
-        // have to run yt-dlp a second time for the same song.
-        self.cached
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(item.id.clone(), extracted);
+    /// Puts a song added here in the queue, here and for everyone.
+    fn post(self: &Arc<Music>, item: Item, extracted: Option<extractor::Extracted>, place: Place) {
+        // Keep what reading the link found around for `start_dj`, so it
+        // does not have to be read a second time for the same song.
+        if let Some(extracted) = extracted {
+            self.cached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(item.id.clone(), extracted);
+        }
         // Add locally first (so a slow send to a peer does not block it),
         // then post to all.
-        if self.queue.add(item.clone()) {
+        let head = self.queue.now_playing();
+        let (added, msg) = match (place, &head) {
+            (Place::End, _) | (_, None) => (self.queue.add(item.clone()), queue::add_message(&item)),
+            _ => (self.queue.add_next(item.clone()), queue::add_next_message(&item)),
+        };
+        if added {
+            self.broadcast(msg);
+            if place == Place::Now
+                && let Some(head) = head
+            {
+                self.skip(&head.id);
+            }
             self.sync_dj();
         }
-        self.broadcast(queue::add_message(&item));
         self.ctx.request_repaint();
     }
 
     /// Removes the song whose id matches, locally and over the network.
     pub fn skip(self: &Arc<Music>, id: &str) {
+        let head = self.queue.now_playing().filter(|h| h.id == id);
         if self.queue.skip(id) {
+            self.cached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(id);
+            if let Some(head) = head
+                && !self.quiet_skip.load(Ordering::SeqCst)
+            {
+                let mut back = self.back.lock().unwrap_or_else(PoisonError::into_inner);
+                back.push(Music::found_of(&head));
+                if back.len() > 50 {
+                    back.remove(0);
+                }
+            }
             self.sync_dj();
             self.broadcast(queue::skip_message(id));
             self.ctx.request_repaint();
@@ -819,6 +1180,7 @@ impl Music {
         // Turn the screen audio track on (if it was off); the song's
         // Opus packets ride on it.
         let _ = cmds.send(crate::voice::rtc::Cmd::ScreenAudio(true));
+        let from = self.take_seek(&item.id);
         let handle = self.rt.spawn(async move {
             let Some(extracted) = this.extracted_for(&item).await else {
                 return;
@@ -841,9 +1203,10 @@ impl Music {
                     &local,
                     this_for_encoder,
                     id_for_encoder,
+                    from,
                 );
             });
-            this.decode(&item, extracted, pcm_tx, &stop_for_task).await;
+            this.decode(&item, extracted, pcm_tx, &stop_for_task, from).await;
             // Wait for the encoder to drain so a quick-ending song is
             // heard whole before the queue moves on.
             let _ = encoder_task.await;
@@ -870,18 +1233,70 @@ impl Music {
             .cached
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&item.id);
-        match cached {
-            Some(e) => Some(e),
-            None => match extractor::extract(&item.url).await {
-                Ok(e) => Some(e),
-                Err(e) => {
-                    (self.toast)(crate::tf!("music.stopped", e = e));
-                    self.skip(&item.id);
-                    None
-                }
-            },
+            .get(&item.id)
+            .cloned();
+        if let Some(e) = cached {
+            return Some(e);
         }
+        match Music::resolve(item).await {
+            Ok(e) => {
+                self.cached
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(item.id.clone(), e.clone());
+                Some(e)
+            }
+            Err(e) => {
+                (self.toast)(crate::tf!("music.stopped", e = e));
+                self.skip(&item.id);
+                None
+            }
+        }
+    }
+
+    /// Reads a queue item: its link, or (a song from the catalog) the
+    /// YouTube video found for it.
+    async fn resolve(item: &Item) -> Result<extractor::Extracted, String> {
+        match item.url.strip_prefix(CATALOG) {
+            Some(json) => {
+                let f: catalog::Found =
+                    serde_json::from_str(json).map_err(|e| format!("música da fila: {e}"))?;
+                let url = match &f.link {
+                    Some(link) => link.clone(),
+                    None => innertube::find_video(&f.artist, &f.title, f.duration).await?,
+                };
+                extractor::extract(&url).await
+            }
+            None => extractor::extract(&item.url).await,
+        }
+    }
+
+    /// The song after this one is read ahead, so it starts at once.
+    fn prefetch_next(self: &Arc<Music>) {
+        let next = self.queue.view().items.get(1).cloned();
+        let Some(next) = next.filter(|n| n.by == self.who()) else {
+            return;
+        };
+        if self
+            .cached
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&next.id)
+        {
+            return;
+        }
+        let this = self.clone();
+        self.rt.spawn(async move {
+            match Music::resolve(&next).await {
+                Ok(e) => {
+                    this.cached
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(next.id.clone(), e);
+                }
+                Err(e) => crate::logln!("música: lendo a próxima antes: {e}"),
+            }
+        });
     }
 
     /// Decodes the song into `pcm_tx` until it ends or `stop` is set.
@@ -891,8 +1306,9 @@ impl Music {
         extracted: extractor::Extracted,
         pcm_tx: tokio::sync::mpsc::Sender<Pcm>,
         stop: &Arc<AtomicBool>,
+        from: f64,
     ) {
-        let mut played = stream::play(extracted, pcm_tx.clone(), stop.clone()).await;
+        let mut played = stream::play(extracted, pcm_tx.clone(), stop.clone(), from).await;
         // Not a sound came: the fast way's audio was refused, or the
         // link waited in the queue long enough for its address to run
         // out. yt-dlp's own way, once more, from the start.
@@ -901,7 +1317,7 @@ impl Music {
         {
             crate::logln!("música: {e}; lendo o link de novo");
             played = match extractor::extract_slow(&item.url).await {
-                Ok(again) => stream::play(again, pcm_tx.clone(), stop.clone()).await,
+                Ok(again) => stream::play(again, pcm_tx.clone(), stop.clone(), from).await,
                 Err(e) => Err(e),
             };
         }
@@ -937,6 +1353,7 @@ impl Music {
             (stop.clone(), paused.clone(), feed.clone());
         let this = self.clone();
         let item_id = item.id.clone();
+        let from = self.take_seek(&item.id);
         let handle = self.rt.spawn(async move {
             let Some(extracted) = this.extracted_for(&item).await else {
                 return;
@@ -949,9 +1366,9 @@ impl Music {
                 item.id.clone(),
             );
             let feeder = tokio::task::spawn_blocking(move || {
-                solo_feeder(&mut pcm_rx, &feed_for_task, &stop_f, &paused_f, &this_f, &id_f);
+                solo_feeder(&mut pcm_rx, &feed_for_task, &stop_f, &paused_f, &this_f, &id_f, from);
             });
-            this.decode(&item, extracted, pcm_tx, &stop_for_task).await;
+            this.decode(&item, extracted, pcm_tx, &stop_for_task, from).await;
             let _ = feeder.await;
             if !stop_for_task.load(Ordering::Relaxed) {
                 this.finished(&item.id);
@@ -973,15 +1390,16 @@ impl Music {
         if !self.autoplay() || now.by != self.who() || self.queue.view().items.len() != 1 {
             return;
         }
-        let artist = artist_of(now);
-        if artist.is_empty() || self.radio_busy.swap(true, Ordering::SeqCst) {
+        let song = Music::found_of(now);
+        let (artist, artist_id) = (song.artist.clone(), song.artist_id);
+        if (artist.is_empty() && artist_id == 0) || self.radio_busy.swap(true, Ordering::SeqCst) {
             return;
         }
         let this = self.clone();
         let by_name = now.by_name.clone();
         let call = self.call.load(Ordering::SeqCst);
         self.rt.spawn(async move {
-            let found = catalog::radio(&artist).await;
+            let found = catalog::radio(artist_id, &artist).await;
             this.radio_busy.store(false, Ordering::SeqCst);
             let list = match found {
                 Ok(list) => list,
@@ -1025,6 +1443,30 @@ impl Music {
     /// The current song's player ran out of audio: skip it (locally and
     /// over the network).
     fn finished(self: &Arc<Music>, id: &str) {
+        if let Some(head) = self.queue.now_playing().filter(|h| h.id == id) {
+            let again = self.item_of(&Music::found_of(&head), &head.by_name);
+            // Read once, played again: no second reading.
+            let read = self
+                .cached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+                .cloned();
+            if let Some(e) = read {
+                self.cached
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(again.id.clone(), e);
+            }
+            match self.repeat() {
+                Repeat::One => self.post(again, None, Place::Next),
+                Repeat::All => self.post(again, None, Place::End),
+                Repeat::Off => {}
+            }
+            if self.repeat() != Repeat::One {
+                self.pick_random_next();
+            }
+        }
         self.cached
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1038,7 +1480,7 @@ impl Music {
 
     /// The DJ's player just sent its first PCM chunk out: the elapsed
     /// clock starts now, locally and for everyone else.
-    fn start_playing_locally(self: &Arc<Music>, id: &str) {
+    fn start_playing_locally(self: &Arc<Music>, id: &str, from: f64) {
         {
             let mut t = self.timing.lock().unwrap_or_else(PoisonError::into_inner);
             if t.playing_ms.is_none()
@@ -1047,19 +1489,16 @@ impl Music {
                 t.playing_ms = Some(pasted.elapsed().as_secs_f64() * 1000.0);
             }
         }
-        if self.queue.start_playing(id) {
-            self.broadcast(queue::start_message(id));
+        if self.queue.start_playing_at(id, from) {
+            self.broadcast(queue::start_message_at(id, from));
             self.ctx.request_repaint();
         }
         if let Some(now) = self.queue.now_playing().filter(|n| n.id == id) {
-            {
-                let mut played = self.played.lock().unwrap_or_else(PoisonError::into_inner);
-                played.push_back(played_key(&artist_of(&now), &now.title));
-                while played.len() > 100 {
-                    played.pop_front();
-                }
+            if from == 0.0 {
+                self.remember(&now);
             }
             self.radio_next(&now);
+            self.prefetch_next();
         }
     }
 }
@@ -1091,6 +1530,7 @@ fn paced_encoder(
     local: &Arc<crate::voice::audio::PeerAudio>,
     music: Arc<Music>,
     item_id: String,
+    from: f64,
 ) {
     const LEAD: Duration = Duration::from_millis(stream::LEAD_CHUNKS * stream::CHUNK_MS);
     const CHUNK: Duration = Duration::from_millis(stream::CHUNK_MS);
@@ -1135,7 +1575,7 @@ fn paced_encoder(
         send_at += CHUNK;
         if !started {
             started = true;
-            music.start_playing_locally(&item_id);
+            music.start_playing_locally(&item_id, from);
         }
         let wanted = music.queue.volume();
         turn(&mut chunk.samples, volume, wanted);
@@ -1154,6 +1594,7 @@ fn solo_feeder(
     paused: &AtomicBool,
     music: &Arc<Music>,
     item_id: &str,
+    from: f64,
 ) {
     const AHEAD: usize = stream::RATE as usize; // half a second of stereo
     let mut started = false;
@@ -1169,7 +1610,7 @@ fn solo_feeder(
         }
         if !started {
             started = true;
-            music.start_playing_locally(item_id);
+            music.start_playing_locally(item_id, from);
         }
         // Up to 200 %: twice the sound, at the feed's volume (0 to 1) of
         // half the one chosen.
@@ -1273,6 +1714,7 @@ mod tests {
             &local,
             music,
             "song".into(),
+            0.0,
         );
         feeder.join().unwrap();
 
@@ -1314,6 +1756,7 @@ mod tests {
                 &local_t,
                 music,
                 "s".into(),
+                0.0,
             );
         });
 
@@ -1371,6 +1814,7 @@ mod tests {
             &local,
             music.clone(),
             "song".into(),
+            0.0,
         );
         feeder.join().unwrap();
         // What the DJ hears is what went out: 0.3 at half.
@@ -1396,7 +1840,7 @@ mod tests {
                 by_name: "x".into(),
                 cover: None,
             },
-            extractor::Extracted {
+            Some(extractor::Extracted {
                 service: extractor::Service::YouTube,
                 title: "a".into(),
                 uploader: None,
@@ -1406,7 +1850,8 @@ mod tests {
                 hls: false,
                 available_at: None,
                 fast: true,
-            },
+            }),
+            Place::End,
         );
         assert_eq!(audio.music_from.load(Ordering::Relaxed), 7);
         music.deactivate();

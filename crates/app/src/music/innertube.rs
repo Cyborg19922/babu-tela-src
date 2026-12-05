@@ -676,7 +676,7 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         let _ = rustls::crypto::ring::default_provider().install_default();
         let found = super::super::catalog::search("Michael Jackson Human Nature").await.unwrap();
-        let song = &found[0];
+        let song = &found.tracks[0];
         assert!(song.cover_url.is_some(), "the cover came");
         let link = find_video(&song.artist, &song.title, song.duration).await.unwrap();
         let started = std::time::Instant::now();
@@ -684,7 +684,7 @@ mod tests {
         println!("{} → {} ({}, {:?} s) em {:?}", song.title, link, audio.ext, audio.duration, started.elapsed());
         let (tx, mut rx) = tokio::sync::mpsc::channel(1000);
         let stop = Arc::new(AtomicBool::new(false));
-        let play = tokio::spawn(super::super::stream::play(audio, tx, stop.clone()));
+        let play = tokio::spawn(super::super::stream::play(audio, tx, stop.clone(), 0.0));
         let mut samples = 0usize;
         let mut loud = 0f32;
         while samples < 48_000 * 2 * 3 {
