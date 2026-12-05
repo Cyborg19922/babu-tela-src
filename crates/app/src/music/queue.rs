@@ -34,6 +34,10 @@ pub struct Item {
     pub by: i64,
     /// Display name of the person, so a late joiner can show it.
     pub by_name: String,
+    /// The album cover (Deezer) or the video's picture (YouTube), when
+    /// there is one. Only those two hosts are taken from others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
 }
 
 /// Whether the current song is playing or paused.
@@ -458,6 +462,7 @@ fn serialize_item(item: &Item) -> Value {
         "service": item.service,
         "by": item.by,
         "byName": item.by_name,
+        "cover": item.cover,
     })
 }
 
@@ -472,6 +477,10 @@ fn parse_item(v: &Value) -> Option<Item> {
         service: v["service"].as_str().unwrap_or("").to_owned(),
         by: v["by"].as_i64()?,
         by_name: v["byName"].as_str().unwrap_or("").to_owned(),
+        cover: v["cover"]
+            .as_str()
+            .filter(|u| super::catalog::cover_allowed(u))
+            .map(str::to_owned),
     })
 }
 
@@ -533,6 +542,7 @@ mod tests {
             service: "YouTube".into(),
             by,
             by_name: "x".into(),
+            cover: None,
         }
     }
 

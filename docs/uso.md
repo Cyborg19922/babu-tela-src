@@ -87,9 +87,9 @@ A voz e o som compartilhado usam faixas Opus separadas. O vídeo usa H.264 e, no
 
 ## Música na chamada
 
-1. Entre em uma chamada e abra **Música**, no botão da nota musical. Na primeira abertura, o app prepara duas ferramentas baixadas do GitHub, yt-dlp e QuickJS-NG, que ficam de reserva.
-2. Digite o nome de uma música ou de um artista e clique em **Buscar**. Os resultados aparecem com a capa do álbum; o **+** põe a música na fila. Também dá para colar um link de YouTube, YouTube Music, youtu.be ou SoundCloud e clicar em **Adicionar**. Você pode adicionar mais músicas enquanto as anteriores estão em **Buscando…**. As enviadas pelo mesmo PC entram na ordem em que foram adicionadas.
-3. Use **Pausar**, **Tocar** ou **Pular** para controlar a faixa atual. A lixeira retira uma faixa da fila. Qualquer participante pode usar esses controles. Quem adicionou a faixa atua como DJ e seu PC envia o áudio estéreo pela chamada. Se essa pessoa sair, suas faixas saem da fila. O próximo participante com uma faixa na fila assume a reprodução.
+1. Entre em uma chamada e abra a janela **Música na chamada**: pelo botão ▶ da chamada, ou pelo player que aparece na barra lateral, acima de onde diz que você está conectado. A janela é separada da principal e pode ficar ao lado dela. Na primeira abertura, o app prepara duas ferramentas baixadas do GitHub, yt-dlp e QuickJS-NG, que ficam de reserva.
+2. A janela abre em **Em alta**, as mais tocadas do Deezer. Digite o nome de uma música ou de um artista e clique em **Buscar** para ver os resultados no mesmo formato, com a capa do álbum. Clicar numa capa põe a música na fila. Também dá para colar um link de YouTube, YouTube Music, youtu.be ou SoundCloud e clicar em **Adicionar**. Você pode adicionar mais músicas enquanto as anteriores estão em **Buscando…**. As enviadas pelo mesmo PC entram na ordem em que foram adicionadas.
+3. Use **Pausar**, **Tocar** ou **Pular** para controlar a faixa atual, na janela ou no player da barra lateral. A lixeira retira uma faixa da fila. Qualquer participante pode usar esses controles. Quem adicionou a faixa atua como DJ e seu PC envia o áudio estéreo pela chamada. Se essa pessoa sair, suas faixas saem da fila. O próximo participante com uma faixa na fila assume a reprodução.
 
 | Controle | Efeito |
 | --- | --- |

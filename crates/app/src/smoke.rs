@@ -515,6 +515,7 @@ impl Smoke {
         let mut music = core.music.report();
         let (level, from) = core.voice.music_level();
         music["mine"] = json!(core.music_volume());
+        music["window"] = json!(core.music_window);
         music["level"] = json!(level);
         music["from"] = json!(from);
         music
@@ -2315,7 +2316,6 @@ fn modal_name(m: &Modal) -> &'static str {
         Modal::ApproveDevice { .. } => "approve-device",
         Modal::NewDevice => "new-device",
         Modal::Security { .. } => "security",
-        Modal::Music { .. } => "music",
         Modal::Task(_) => "task",
     }
 }

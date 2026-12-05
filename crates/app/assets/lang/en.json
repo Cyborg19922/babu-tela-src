@@ -667,7 +667,12 @@
   "model.channels_default": "Channels",
 
   "music.title": "Music in the call",
-  "music.subtitle": "Anyone in the call can add a song. The computer of whoever posted the link pulls the song and sends it to everyone.",
+  "music.chart": "Trending",
+  "music.chart_busy": "Loading what's trending…",
+  "music.chart_failed": "Couldn't load what's trending: {e}",
+  "music.chart_retry": "Try again",
+  "music.open_window": "Open the music window",
+  "music.nothing_playing_short": "Nothing playing · click to search",
   "music.nothing_playing": "Nothing playing. Search a song by name or paste a YouTube or SoundCloud link to start.",
   "music.now_playing": "Now playing",
   "music.live": "live",

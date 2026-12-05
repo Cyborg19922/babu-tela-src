@@ -3,8 +3,9 @@
 //! and the album cover; innertube.rs then finds the YouTube video that
 //! plays it, once the song is picked.
 //!
-//! Covers are small (Deezer's 250 px), downloaded with the results and
-//! turned into textures by the UI.
+//! The results come at once; each cover (Deezer's 250 px) is fetched when
+//! the UI first shows it (`Music::cover`). With nothing searched, the music window
+//! shows Deezer's chart ("Em alta") the same way.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -12,10 +13,13 @@ use std::time::Duration;
 use serde_json::Value;
 
 /// How many songs one search shows.
-const LIMIT: usize = 12;
+const LIMIT: usize = 20;
 
-/// Side of the cover kept, in pixels (shown at 40 px, sharp at 200 %).
-const COVER_PX: u32 = 96;
+/// How many songs the chart shows.
+const CHART: usize = 24;
+
+/// Side of the cover kept, in pixels (the cards show it at 132 px).
+const COVER_PX: u32 = 192;
 
 /// One song in the results.
 #[derive(Clone)]
@@ -26,8 +30,6 @@ pub struct Found {
     /// Seconds (0 when Deezer does not say).
     pub duration: u32,
     pub cover_url: Option<String>,
-    /// The cover, decoded (none until it arrives, or when there is none).
-    pub cover: Option<Arc<egui::ColorImage>>,
 }
 
 fn http() -> &'static reqwest::Client {
@@ -48,6 +50,20 @@ pub async fn search(query: &str) -> Result<Vec<Found>, String> {
         &[("q", query), ("limit", &LIMIT.to_string())],
     )
     .map_err(|e| e.to_string())?;
+    ask(url).await
+}
+
+/// What is most played on Deezer now, covers included.
+pub async fn chart() -> Result<Vec<Found>, String> {
+    let url = reqwest::Url::parse_with_params(
+        "https://api.deezer.com/chart/0/tracks",
+        &[("limit", CHART.to_string())],
+    )
+    .map_err(|e| e.to_string())?;
+    ask(url).await
+}
+
+async fn ask(url: reqwest::Url) -> Result<Vec<Found>, String> {
     let v: Value = http()
         .get(url)
         .send()
@@ -61,18 +77,7 @@ pub async fn search(query: &str) -> Result<Vec<Found>, String> {
     if let Some(msg) = v.pointer("/error/message").and_then(Value::as_str) {
         return Err(format!("Deezer: {msg}"));
     }
-    let mut found = parse(&v);
-    // The covers come together, a dozen small pictures at once.
-    let covers = futures_util::future::join_all(
-        found
-            .iter()
-            .map(|f| async move { cover(f.cover_url.as_deref()?).await }),
-    )
-    .await;
-    for (f, c) in found.iter_mut().zip(covers) {
-        f.cover = c;
-    }
-    Ok(found)
+    Ok(parse(&v))
 }
 
 fn parse(v: &Value) -> Vec<Found> {
@@ -100,15 +105,32 @@ fn parse(v: &Value) -> Vec<Found> {
                     .and_then(Value::as_str)
                     .filter(|u| u.starts_with("https://"))
                     .map(str::to_owned),
-                cover: None,
             })
         })
         .collect()
 }
 
-/// A cover, downloaded and shrunk. None when it does not come: the row
-/// shows a plain square instead.
-async fn cover(url: &str) -> Option<Arc<egui::ColorImage>> {
+/// Whether a cover's address is one the app fetches: Deezer's pictures and
+/// YouTube's. A song someone else put in the queue brings its cover's
+/// address along, and the app goes to no other place for it.
+pub fn cover_allowed(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let host = u.host_str().unwrap_or("");
+    u.scheme() == "https"
+        && (host == "i.ytimg.com"
+            || host == "dzcdn.net"
+            || host.ends_with(".dzcdn.net")
+            || host == "api.deezer.com")
+}
+
+/// A cover, downloaded and shrunk to a square. None when it does not come
+/// (or is not from Deezer or YouTube): a plain square shows instead.
+pub async fn cover(url: &str) -> Option<Arc<egui::ColorImage>> {
+    if !cover_allowed(url) {
+        return None;
+    }
     let bytes = http().get(url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
     tokio::task::spawn_blocking(move || {
         let img = image::load_from_memory(&bytes).ok()?;
@@ -150,5 +172,15 @@ mod tests {
         assert_eq!(f[0].album, "Thriller");
         assert!(f[0].cover_url.is_some());
         assert!(f[1].cover_url.is_none(), "only https covers");
+    }
+
+    #[test]
+    fn covers_only_from_deezer_and_youtube() {
+        assert!(cover_allowed("https://e-cdns-images.dzcdn.net/images/cover/x/250x250.jpg"));
+        assert!(cover_allowed("https://cdn-images.dzcdn.net/images/cover/x/250x250.jpg"));
+        assert!(cover_allowed("https://i.ytimg.com/vi/abc/mqdefault.jpg"));
+        assert!(!cover_allowed("http://i.ytimg.com/vi/abc/mqdefault.jpg"));
+        assert!(!cover_allowed("https://evil.example/dzcdn.net/x.jpg"));
+        assert!(!cover_allowed("https://dzcdn.net.evil.example/x.jpg"));
     }
 }

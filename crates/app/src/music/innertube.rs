@@ -677,7 +677,7 @@ mod tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let found = super::super::catalog::search("Michael Jackson Human Nature").await.unwrap();
         let song = &found[0];
-        assert!(song.cover.is_some(), "the cover came");
+        assert!(song.cover_url.is_some(), "the cover came");
         let link = find_video(&song.artist, &song.title, song.duration).await.unwrap();
         let started = std::time::Instant::now();
         let audio = extract(&link).await.unwrap();

@@ -102,8 +102,14 @@ pub struct Music {
     /// How long the last song added here took (for the tests' report).
     timing: Mutex<Timing>,
 
-    /// The last search by name (the music modal's results).
+    /// The last search by name (the music window's results).
     search: Mutex<Search>,
+    /// Deezer's chart, the music window's "Em alta" (loaded once, when the
+    /// window first opens).
+    chart: Mutex<Search>,
+    /// The covers seen so far, by address: `None` while one comes, or when
+    /// it did not.
+    covers: Mutex<HashMap<String, Option<Arc<egui::ColorImage>>>>,
     ctx: egui::Context,
 }
 
@@ -175,6 +181,8 @@ impl Music {
             order: tokio::sync::watch::Sender::new(0),
             timing: Mutex::new(Timing::default()),
             search: Mutex::new(Search::default()),
+            chart: Mutex::new(Search::default()),
+            covers: Mutex::new(HashMap::new()),
             ctx,
         })
     }
@@ -321,6 +329,9 @@ impl Music {
                             // The catalog's names read better than the video's.
                             item.title = f.title.clone();
                             item.uploader = Some(f.artist.clone());
+                            if f.cover_url.is_some() {
+                                item.cover = f.cover_url.clone();
+                            }
                             (item, e)
                         }),
                         Err(e) => Err(e),
@@ -363,6 +374,12 @@ impl Music {
         me: i64,
     ) -> Result<(Item, extractor::Extracted), String> {
         let extracted = extractor::extract(&url).await?;
+        // A YouTube video's picture, until a cover takes its place.
+        let cover = match extracted.service {
+            extractor::Service::YouTube => innertube::video_id(&url)
+                .map(|id| format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
+            _ => None,
+        };
         let item = Item {
             id: format!("{}-{:016x}", me, rand_id()),
             url,
@@ -372,6 +389,7 @@ impl Music {
             service: extracted.service.pretty().to_owned(),
             by: me,
             by_name,
+            cover,
         };
         Ok((item, extracted))
     }
@@ -426,6 +444,65 @@ impl Music {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Deezer's chart, as [`Music::load_chart`] left it.
+    pub fn chart_view(&self) -> Search {
+        self.chart
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Fetches Deezer's chart for the music window, unless it is here or
+    /// coming. After a failure, the next opening of the window tries again.
+    pub fn load_chart(self: &Arc<Music>) {
+        {
+            let mut c = self.chart.lock().unwrap_or_else(PoisonError::into_inner);
+            if c.busy || !c.found.is_empty() {
+                return;
+            }
+            c.busy = true;
+            c.error = None;
+        }
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let result = catalog::chart().await;
+            let mut c = this.chart.lock().unwrap_or_else(PoisonError::into_inner);
+            c.busy = false;
+            match result {
+                Ok(found) => c.found = found,
+                Err(e) => {
+                    crate::logln!("música: em alta: {e}");
+                    c.error = Some(crate::tf!("music.chart_failed", e = e));
+                }
+            }
+            drop(c);
+            this.ctx.request_repaint();
+        });
+    }
+
+    /// The cover at `url`, once it is here. The first ask fetches it (only
+    /// from Deezer or YouTube); until it comes, and if it does not, `None`.
+    pub fn cover(self: &Arc<Music>, url: &str) -> Option<Arc<egui::ColorImage>> {
+        {
+            let mut covers = self.covers.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(c) = covers.get(url) {
+                return c.clone();
+            }
+            covers.insert(url.to_owned(), None);
+        }
+        let (this, url) = (self.clone(), url.to_owned());
+        self.rt.spawn(async move {
+            if let Some(img) = catalog::cover(&url).await {
+                this.covers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(url, Some(img));
+                this.ctx.request_repaint();
+            }
+        });
+        None
     }
 
     /// Puts a song read here in the queue, here and for everyone.
@@ -1013,6 +1090,7 @@ mod tests {
                 service: "YouTube".into(),
                 by: 7,
                 by_name: "x".into(),
+                cover: None,
             },
             extractor::Extracted {
                 service: extractor::Service::YouTube,
