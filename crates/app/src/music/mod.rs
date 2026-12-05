@@ -19,11 +19,11 @@ pub mod stream;
 pub mod ytdlp;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -110,7 +110,32 @@ pub struct Music {
     /// The covers seen so far, by address: `None` while one comes, or when
     /// it did not.
     covers: Mutex<HashMap<String, Option<Arc<egui::ColorImage>>>>,
+    /// The artists suggested for what is typed in the music window's field.
+    suggest: Mutex<Suggest>,
+    /// Where the music plays out of a call (the cues' output, sounds.rs).
+    sounds: Option<Arc<crate::sounds::Sounds>>,
+    /// "Só para mim", 0 to 2, as f32 bits: how loud music plays here.
+    personal: AtomicU32,
+    /// When the queue is about to run out, a song like the last one goes
+    /// in (Deezer's radio of its artist), as in a playlist.
+    autoplay: AtomicBool,
+    radio_busy: AtomicBool,
+    /// "artist - title" of the songs played lately, so the radio does not
+    /// bring them again.
+    played: Mutex<VecDeque<String>>,
     ctx: egui::Context,
+}
+
+/// Who adds the songs out of a call: this PC alone, for its own ears.
+const SOLO: i64 = -1;
+
+/// The artists suggested while typing, for the music window's field.
+#[derive(Clone, Default)]
+pub struct Suggest {
+    /// What they were asked for.
+    pub query: String,
+    pub artists: Vec<catalog::Artist>,
+    turn: u64,
 }
 
 /// A search by name and what it found, for the music modal.
@@ -148,6 +173,9 @@ struct Timing {
 
 /// What the local player holds while the DJ is this PC.
 struct DjState {
+    /// Out of a call: where the song is heard (None in a call, where it
+    /// goes out as the screen's sound).
+    feed: Option<Arc<crate::media::output::Feed>>,
     item_id: String,
     stop: Arc<AtomicBool>,
     /// Set to true while the song is paused: the player task sleeps on it
@@ -162,6 +190,7 @@ impl Music {
         rt: tokio::runtime::Handle,
         toast: Arc<dyn Fn(String) + Send + Sync>,
         ctx: egui::Context,
+        sounds: Option<Arc<crate::sounds::Sounds>>,
     ) -> Arc<Music> {
         Arc::new(Music {
             queue: Queue::new(),
@@ -183,8 +212,103 @@ impl Music {
             search: Mutex::new(Search::default()),
             chart: Mutex::new(Search::default()),
             covers: Mutex::new(HashMap::new()),
+            suggest: Mutex::new(Suggest::default()),
+            sounds,
+            personal: AtomicU32::new(1.0f32.to_bits()),
+            autoplay: AtomicBool::new(true),
+            radio_busy: AtomicBool::new(false),
+            played: Mutex::new(VecDeque::new()),
             ctx,
         })
+    }
+
+    /// Who this PC is for the queue: its uid in a call, `SOLO` out of one.
+    fn who(&self) -> i64 {
+        match self.me.load(Ordering::Relaxed) {
+            0 => SOLO,
+            me => me,
+        }
+    }
+
+    /// Whether the music plays only here (out of a call).
+    pub fn solo(&self) -> bool {
+        self.me.load(Ordering::Relaxed) == 0
+    }
+
+    fn personal(&self) -> f32 {
+        f32::from_bits(self.personal.load(Ordering::Relaxed))
+    }
+
+    /// "Só para mim": how loud music plays on this PC, 0 to 2. Out of a
+    /// call it is the only volume; the player follows at once.
+    pub fn set_personal_volume(&self, volume: f32) {
+        let volume = volume.clamp(0.0, 2.0);
+        self.personal.store(volume.to_bits(), Ordering::Relaxed);
+        if let Some(state) = &*self.dj.lock().unwrap_or_else(PoisonError::into_inner)
+            && let Some(feed) = &state.feed
+        {
+            feed.set_volume(volume / 2.0);
+        }
+    }
+
+    pub fn autoplay(&self) -> bool {
+        self.autoplay.load(Ordering::Relaxed)
+    }
+
+    pub fn set_autoplay(self: &Arc<Music>, on: bool) {
+        self.autoplay.store(on, Ordering::Relaxed);
+        // Turned on with one song left: the next one comes now.
+        if on && let Some(item) = self.queue.now_playing() {
+            self.radio_next(&item);
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// Artists for what is typed in the field, after a short pause in the
+    /// typing (one ask per pause, not per key).
+    pub fn suggest(self: &Arc<Music>, text: &str) {
+        let query = text.trim().to_owned();
+        let turn = {
+            let mut s = self.suggest.lock().unwrap_or_else(PoisonError::into_inner);
+            if s.query == query {
+                return;
+            }
+            s.query = query.clone();
+            s.turn += 1;
+            if query.chars().count() < 2 || extractor::classify(&query).is_some() {
+                s.artists.clear();
+                return;
+            }
+            s.turn
+        };
+        let this = self.clone();
+        self.rt.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if this.suggest.lock().unwrap_or_else(PoisonError::into_inner).turn != turn {
+                return; // more was typed meanwhile
+            }
+            let found = catalog::artists(&query).await;
+            let mut s = this.suggest.lock().unwrap_or_else(PoisonError::into_inner);
+            if s.turn != turn {
+                return;
+            }
+            match found {
+                Ok(artists) => s.artists = artists,
+                Err(e) => {
+                    crate::logln!("música: sugestões: {e}");
+                    s.artists.clear();
+                }
+            }
+            drop(s);
+            this.ctx.request_repaint();
+        });
+    }
+
+    pub fn suggest_view(&self) -> Suggest {
+        self.suggest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// How many links are being read now, so the UI can say "Buscando…".
@@ -221,6 +345,13 @@ impl Music {
         cmds: UnboundedSender<crate::voice::rtc::Cmd>,
         audio: Arc<crate::voice::audio::AudioShared>,
     ) {
+        // What played here alone stops: the call has a queue of its own.
+        self.stop_dj();
+        self.cached
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.queue.clear();
         self.call.fetch_add(1, Ordering::SeqCst);
         self.me.store(me, Ordering::Relaxed);
         *self.outgoing.lock().unwrap_or_else(PoisonError::into_inner) = Some(outgoing);
@@ -309,11 +440,7 @@ impl Music {
     }
 
     fn add(self: &Arc<Music>, source: Source, by_name: String) {
-        let me = self.me.load(Ordering::Relaxed);
-        if me == 0 {
-            (self.toast)(crate::t!("music.join_to_play").into());
-            return;
-        }
+        let me = self.who();
         let call = self.call.load(Ordering::SeqCst);
         let ticket = self.tickets.fetch_add(1, Ordering::SeqCst);
         let pasted = Instant::now();
@@ -570,6 +697,8 @@ impl Music {
             "lastQueuedMs": t.queued_ms,
             "lastPlayingMs": t.playing_ms,
             "lastFast": t.fast,
+            "solo": self.solo(),
+            "autoplay": self.autoplay(),
         })
     }
 
@@ -607,12 +736,7 @@ impl Music {
     /// where it stopped.
     fn sync_dj(self: &Arc<Music>) {
         self.publish_dj();
-        let me = self.me.load(Ordering::Relaxed);
-        if me == 0 {
-            self.stop_dj();
-            return;
-        }
-        match self.queue.action_for(me) {
+        match self.queue.action_for(self.who()) {
             DjAction::Idle | DjAction::Stop => self.stop_dj(),
             DjAction::Pause => self.set_dj_paused(true),
             DjAction::Play(item) => {
@@ -636,6 +760,9 @@ impl Music {
         let dj = self.dj.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(state) = &*dj {
             state.paused.store(paused, Ordering::Relaxed);
+            if let Some(feed) = &state.feed {
+                feed.set_paused(paused);
+            }
         }
     }
 
@@ -656,6 +783,8 @@ impl Music {
             .as_ref()
             .cloned()
         else {
+            // No call: the song plays here only.
+            self.start_solo(item);
             return;
         };
         let Some(cmds) = self
@@ -691,23 +820,8 @@ impl Music {
         // Opus packets ride on it.
         let _ = cmds.send(crate::voice::rtc::Cmd::ScreenAudio(true));
         let handle = self.rt.spawn(async move {
-            // Reuse the extraction `add_url` already paid for: no second
-            // yt-dlp run for the same song.
-            let cached = this
-                .cached
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&item.id);
-            let extracted = match cached {
-                Some(e) => e,
-                None => match extractor::extract(&item.url).await {
-                    Ok(e) => e,
-                    Err(e) => {
-                        (this.toast)(crate::tf!("music.stopped", e = e));
-                        this.skip(&item.id);
-                        return;
-                    }
-                },
+            let Some(extracted) = this.extracted_for(&item).await else {
+                return;
             };
             // The decoder fills a bounded channel (5 s of PCM); the
             // encoder paces at real time. A pause blocks the encoder
@@ -729,26 +843,7 @@ impl Music {
                     id_for_encoder,
                 );
             });
-            let mut played = stream::play(extracted, pcm_tx.clone(), stop_for_task.clone()).await;
-            // Not a sound came: the fast way's audio was refused, or the
-            // link waited in the queue long enough for its address to run
-            // out. yt-dlp's own way, once more, from the start.
-            if let Err(e) = &played
-                && !stop_for_task.load(Ordering::Relaxed)
-            {
-                crate::logln!("música: {e}; lendo o link de novo");
-                played = match extractor::extract_slow(&item.url).await {
-                    Ok(again) => stream::play(again, pcm_tx.clone(), stop_for_task.clone()).await,
-                    Err(e) => Err(e),
-                };
-            }
-            drop(pcm_tx);
-            if let Err(e) = &played
-                && !stop_for_task.load(Ordering::Relaxed)
-            {
-                crate::logln!("música: {e}");
-                (this.toast)(crate::tf!("music.stopped", e = e));
-            }
+            this.decode(&item, extracted, pcm_tx, &stop_for_task).await;
             // Wait for the encoder to drain so a quick-ending song is
             // heard whole before the queue moves on.
             let _ = encoder_task.await;
@@ -762,6 +857,152 @@ impl Music {
             stop,
             paused,
             handle,
+            feed: None,
+        });
+    }
+
+    /// What to play `item` from: what reading it found when it was added,
+    /// or read again. None when it cannot be read (it leaves the queue).
+    async fn extracted_for(self: &Arc<Music>, item: &Item) -> Option<extractor::Extracted> {
+        // Reuse the extraction `add_url` already paid for: no second
+        // yt-dlp run for the same song.
+        let cached = self
+            .cached
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&item.id);
+        match cached {
+            Some(e) => Some(e),
+            None => match extractor::extract(&item.url).await {
+                Ok(e) => Some(e),
+                Err(e) => {
+                    (self.toast)(crate::tf!("music.stopped", e = e));
+                    self.skip(&item.id);
+                    None
+                }
+            },
+        }
+    }
+
+    /// Decodes the song into `pcm_tx` until it ends or `stop` is set.
+    async fn decode(
+        self: &Arc<Music>,
+        item: &Item,
+        extracted: extractor::Extracted,
+        pcm_tx: tokio::sync::mpsc::Sender<Pcm>,
+        stop: &Arc<AtomicBool>,
+    ) {
+        let mut played = stream::play(extracted, pcm_tx.clone(), stop.clone()).await;
+        // Not a sound came: the fast way's audio was refused, or the
+        // link waited in the queue long enough for its address to run
+        // out. yt-dlp's own way, once more, from the start.
+        if let Err(e) = &played
+            && !stop.load(Ordering::Relaxed)
+        {
+            crate::logln!("música: {e}; lendo o link de novo");
+            played = match extractor::extract_slow(&item.url).await {
+                Ok(again) => stream::play(again, pcm_tx.clone(), stop.clone()).await,
+                Err(e) => Err(e),
+            };
+        }
+        drop(pcm_tx);
+        if let Err(e) = &played
+            && !stop.load(Ordering::Relaxed)
+        {
+            crate::logln!("música: {e}");
+            (self.toast)(crate::tf!("music.stopped", e = e));
+        }
+    }
+
+    /// Plays `item` on this PC alone (no call): through the output the
+    /// app's cues use.
+    fn start_solo(self: &Arc<Music>, item: Item) {
+        let Some(sounds) = self.sounds.clone() else {
+            return;
+        };
+        let feed = crate::media::output::Feed::new(
+            stream::RATE,
+            2,
+            Arc::new(crate::media::Wake::default()),
+        );
+        feed.set_volume(self.personal() / 2.0);
+        feed.set_paused(false);
+        if !sounds.add_source(feed.source()) {
+            (self.toast)(crate::t!("music.no_output").into());
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let (stop_for_task, paused_for_task, feed_for_task) =
+            (stop.clone(), paused.clone(), feed.clone());
+        let this = self.clone();
+        let item_id = item.id.clone();
+        let handle = self.rt.spawn(async move {
+            let Some(extracted) = this.extracted_for(&item).await else {
+                return;
+            };
+            let (pcm_tx, mut pcm_rx) = tokio::sync::mpsc::channel::<Pcm>(500);
+            let (stop_f, paused_f, this_f, id_f) = (
+                stop_for_task.clone(),
+                paused_for_task.clone(),
+                this.clone(),
+                item.id.clone(),
+            );
+            let feeder = tokio::task::spawn_blocking(move || {
+                solo_feeder(&mut pcm_rx, &feed_for_task, &stop_f, &paused_f, &this_f, &id_f);
+            });
+            this.decode(&item, extracted, pcm_tx, &stop_for_task).await;
+            let _ = feeder.await;
+            if !stop_for_task.load(Ordering::Relaxed) {
+                this.finished(&item.id);
+            }
+        });
+        *self.dj.lock().unwrap_or_else(PoisonError::into_inner) = Some(DjState {
+            item_id,
+            stop,
+            paused,
+            handle,
+            feed: Some(feed),
+        });
+    }
+
+    /// The radio: with only the song now playing left in the queue, one
+    /// like it goes in after it (Deezer's radio of its artist, none of the
+    /// songs played lately). Only the song's DJ does it, so a call gets one.
+    fn radio_next(self: &Arc<Music>, now: &Item) {
+        if !self.autoplay() || now.by != self.who() || self.queue.view().items.len() != 1 {
+            return;
+        }
+        let artist = artist_of(now);
+        if artist.is_empty() || self.radio_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        let by_name = now.by_name.clone();
+        let call = self.call.load(Ordering::SeqCst);
+        self.rt.spawn(async move {
+            let found = catalog::radio(&artist).await;
+            this.radio_busy.store(false, Ordering::SeqCst);
+            let list = match found {
+                Ok(list) => list,
+                Err(e) => {
+                    crate::logln!("música: rádio de \"{artist}\": {e}");
+                    return;
+                }
+            };
+            let played = this.played.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let fresh: Vec<catalog::Found> = list
+                .into_iter()
+                .filter(|f| !played.contains(&played_key(&f.artist, &f.title)))
+                .collect();
+            if fresh.is_empty()
+                || this.call.load(Ordering::SeqCst) != call
+                || this.queue.view().items.len() != 1
+            {
+                return;
+            }
+            let pick = fresh[(rand_id() % fresh.len() as u64) as usize].clone();
+            this.add(Source::Found(pick), by_name);
         });
     }
 
@@ -775,6 +1016,9 @@ impl Music {
             return;
         };
         state.stop.store(true, Ordering::Relaxed);
+        if let Some(feed) = &state.feed {
+            feed.finish();
+        }
         state.handle.abort();
     }
 
@@ -806,6 +1050,16 @@ impl Music {
         if self.queue.start_playing(id) {
             self.broadcast(queue::start_message(id));
             self.ctx.request_repaint();
+        }
+        if let Some(now) = self.queue.now_playing().filter(|n| n.id == id) {
+            {
+                let mut played = self.played.lock().unwrap_or_else(PoisonError::into_inner);
+                played.push_back(played_key(&artist_of(&now), &now.title));
+                while played.len() > 100 {
+                    played.pop_front();
+                }
+            }
+            self.radio_next(&now);
         }
     }
 }
@@ -891,6 +1145,55 @@ fn paced_encoder(
     }
 }
 
+/// Out of a call: hands the decoded song to the output half a second ahead
+/// of what is heard, so a pause or a skip is heard at once.
+fn solo_feeder(
+    pcm_rx: &mut tokio::sync::mpsc::Receiver<Pcm>,
+    feed: &crate::media::output::Feed,
+    stop: &AtomicBool,
+    paused: &AtomicBool,
+    music: &Arc<Music>,
+    item_id: &str,
+) {
+    const AHEAD: usize = stream::RATE as usize; // half a second of stereo
+    let mut started = false;
+    while let Some(chunk) = pcm_rx.blocking_recv() {
+        while feed.queued() > AHEAD || paused.load(Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if !started {
+            started = true;
+            music.start_playing_locally(item_id);
+        }
+        // Up to 200 %: twice the sound, at the feed's volume (0 to 1) of
+        // half the one chosen.
+        feed.push(chunk.samples.iter().map(|s| s * 2.0));
+    }
+    // All of it decoded: what is still queued plays out before the next.
+    while feed.queued() > 0 && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The artist of a song in the queue: the catalog's, or the YouTube
+/// channel's name without "- Topic" or "VEVO".
+fn artist_of(item: &Item) -> String {
+    let name = item.uploader.as_deref().unwrap_or("").trim();
+    let name = name.strip_suffix(" - Topic").unwrap_or(name);
+    let name = name.strip_suffix("VEVO").unwrap_or(name);
+    name.trim().to_owned()
+}
+
+fn played_key(artist: &str, title: &str) -> String {
+    format!("{} - {}", artist.trim(), title.trim()).to_lowercase()
+}
+
 /// For the queue item ids: a 64-bit random, hex-encoded.
 fn rand_id() -> u64 {
     use std::time::SystemTime;
@@ -931,6 +1234,7 @@ mod tests {
             rt.handle().clone(),
             Arc::new(|_: String| {}),
             egui::Context::default(),
+            None,
         );
         let audio = Arc::new(AudioShared::default());
         let (out_tx, _out_rx) = unbounded_channel();

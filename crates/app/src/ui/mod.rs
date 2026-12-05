@@ -74,7 +74,7 @@ pub fn draw(ui: &mut Ui, core: &mut Core) {
     }
     modals::draw(&ctx, core, &mut acts);
     if core.music_window && core.phase == Phase::Ready {
-        music::window(&ctx, core, &mut acts);
+        music::overlay(&ctx, core, &mut acts);
     }
     modals::pop(&ctx, core, &mut acts);
     toasts(&ctx, core);

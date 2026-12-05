@@ -256,8 +256,11 @@ pub fn sidebar(ui: &mut Ui, core: &mut Core, acts: &mut Acts) {
                     .inner_margin(Margin::symmetric(12, 10)),
             )
             .show(ui, |ui| voice_panel(ui, core, acts));
-        // The music of the call, above where the call is: its controls stay
-        // at hand; the search and the queue are in the music window.
+    }
+    {
+        // The music (of the call, or this PC's alone), above the call: its
+        // controls stay at hand; the search and the queue are in the music
+        // window.
         Panel::bottom("music-panel")
             .resizable(false)
             .show_separator_line(false)

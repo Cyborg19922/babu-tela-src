@@ -63,7 +63,66 @@ pub async fn chart() -> Result<Vec<Found>, String> {
     ask(url).await
 }
 
+/// An artist, as the field suggests it while one types.
+#[derive(Clone)]
+pub struct Artist {
+    pub name: String,
+    pub picture_url: Option<String>,
+}
+
+/// The artists whose name goes with what was typed so far (Deezer's own
+/// order: the best known first).
+pub async fn artists(query: &str) -> Result<Vec<Artist>, String> {
+    let url = reqwest::Url::parse_with_params(
+        "https://api.deezer.com/search/artist",
+        &[("q", query), ("limit", "5")],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(parse_artists(&get(url).await?))
+}
+
+fn parse_artists(v: &Value) -> Vec<Artist> {
+    let Some(items) = v["data"].as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|a| {
+            let name = a["name"].as_str()?.trim().to_owned();
+            (!name.is_empty()).then(|| Artist {
+                name,
+                picture_url: a["picture_medium"]
+                    .as_str()
+                    .filter(|u| cover_allowed(u))
+                    .map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// Songs like `artist`'s, the artist's own among them: Deezer's radio of
+/// that artist, for when the queue runs out.
+pub async fn radio(artist: &str) -> Result<Vec<Found>, String> {
+    let url = reqwest::Url::parse_with_params(
+        "https://api.deezer.com/search/artist",
+        &[("q", artist), ("limit", "1")],
+    )
+    .map_err(|e| e.to_string())?;
+    let v = get(url).await?;
+    let id = v
+        .pointer("/data/0/id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("Deezer não achou o artista \"{artist}\""))?;
+    let url = reqwest::Url::parse(&format!("https://api.deezer.com/artist/{id}/radio?limit=40"))
+        .map_err(|e| e.to_string())?;
+    ask(url).await
+}
+
 async fn ask(url: reqwest::Url) -> Result<Vec<Found>, String> {
+    Ok(parse(&get(url).await?))
+}
+
+async fn get(url: reqwest::Url) -> Result<Value, String> {
     let v: Value = http()
         .get(url)
         .send()
@@ -77,7 +136,7 @@ async fn ask(url: reqwest::Url) -> Result<Vec<Found>, String> {
     if let Some(msg) = v.pointer("/error/message").and_then(Value::as_str) {
         return Err(format!("Deezer: {msg}"));
     }
-    Ok(parse(&v))
+    Ok(v)
 }
 
 fn parse(v: &Value) -> Vec<Found> {
@@ -172,6 +231,23 @@ mod tests {
         assert_eq!(f[0].album, "Thriller");
         assert!(f[0].cover_url.is_some());
         assert!(f[1].cover_url.is_none(), "only https covers");
+    }
+
+    #[test]
+    fn reads_deezers_artists() {
+        let v: Value = serde_json::from_str(
+            r#"{"data":[
+                {"id":259,"name":"Michael Jackson","picture_medium":"https://cdn-images.dzcdn.net/images/artist/x/250x250.jpg"},
+                {"id":1,"name":" "},
+                {"id":2,"name":"Sem foto","picture_medium":"https://evil.example/x.jpg"}
+            ]}"#,
+        )
+        .unwrap();
+        let a = parse_artists(&v);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].name, "Michael Jackson");
+        assert!(a[0].picture_url.is_some());
+        assert!(a[1].picture_url.is_none(), "pictures only from Deezer");
     }
 
     #[test]

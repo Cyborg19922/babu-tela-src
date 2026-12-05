@@ -918,8 +918,10 @@ pub struct Core {
     pub show_members: bool,
     pub modal: Option<Modal>,
     pub modal_focus: bool,
-    /// The music window (a window of its own, ui/music.rs) is open.
+    /// The music window (over the app, ui/music.rs) is open.
     pub music_window: bool,
+    /// The artists suggested under its field are showing.
+    pub music_suggest_open: bool,
     /// What is typed in its field: a link, or a song to look up.
     pub music_field: String,
     /// Its field takes the keyboard on the next frame.
@@ -1156,7 +1158,9 @@ impl Core {
                 })
             },
             ctx.clone(),
+            Some(sounds.clone()),
         );
+        music.set_personal_volume(prefs.music_volume());
         let mut voice = Voice::new(
             rt.clone(),
             api.clone(),
@@ -1323,6 +1327,7 @@ impl Core {
             modal: None,
             modal_focus: false,
             music_window: false,
+            music_suggest_open: false,
             music_field: String::new(),
             music_focus: false,
             modal_scroll: None,
@@ -3517,17 +3522,11 @@ impl Core {
         self.modal = None;
     }
 
-    /// The music window, a window of its own beside the app's. The
-    /// programs that read the links get ready while it is open, so the
+    /// The music window, over the app (a click out of it puts it away).
+    /// The programs that read the links get ready while it is open, so the
     /// first link pasted does not wait for them; Deezer's chart comes for
-    /// its first page. Already open, it comes to the front.
+    /// its first page.
     pub fn open_music(&mut self) {
-        if self.music_window {
-            self.ctx.send_viewport_cmd_to(
-                crate::ui::music::window_id(),
-                egui::ViewportCommand::Focus,
-            );
-        }
         self.music_window = true;
         self.music_focus = true;
         self.music.prepare();
@@ -3536,6 +3535,7 @@ impl Core {
 
     pub fn close_music(&mut self) {
         self.music_window = false;
+        self.music_suggest_open = false;
     }
 
     /// The picker of screens and windows. Their pictures are taken on a
@@ -4610,6 +4610,7 @@ impl Core {
         let volume = volume.clamp(0.0, 2.0);
         self.prefs.music_volume = ((volume - 1.0).abs() > f32::EPSILON).then_some(volume);
         self.voice.set_music_volume(volume);
+        self.music.set_personal_volume(volume);
         if keep {
             self.save_prefs();
         }
