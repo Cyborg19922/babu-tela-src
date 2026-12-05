@@ -62,7 +62,7 @@ pub struct Music {
     /// into (same track screen share sound uses: on the receive side the
     /// listeners cannot tell music from a game's sound). Set when a call
     /// starts; cleared when it ends.
-    screen_packets: Mutex<Option<UnboundedSender<crate::voice::audio::Packet>>>,
+    screen_packets: Mutex<Option<Arc<crate::voice::audio::ScreenSound>>>,
 
     /// How to tell the call to add the screen audio track to each peer
     /// (`Cmd::ScreenAudio(true)` when music starts).
@@ -404,7 +404,8 @@ impl Music {
 
     /// Called by Voice when the local user joins a call. The music module
     /// uses `outgoing` to post control messages to peers, encodes the
-    /// decoded music to Opus and writes it into `screen_packets`, asks
+    /// decoded music to Opus through `screen_packets` (the screen's one
+    /// sound, mixed with the PC's while a screen is shared), asks
     /// the call to turn on the screen audio track with `cmds`, and
     /// pushes the same PCM into `audio.screen_peer(me)` so the DJ hears
     /// what everyone else hears.
@@ -412,7 +413,7 @@ impl Music {
         self: &Arc<Music>,
         me: i64,
         outgoing: UnboundedSender<Outgoing>,
-        screen_packets: UnboundedSender<crate::voice::audio::Packet>,
+        screen_packets: Arc<crate::voice::audio::ScreenSound>,
         cmds: UnboundedSender<crate::voice::rtc::Cmd>,
         audio: Arc<crate::voice::audio::AudioShared>,
     ) {
@@ -1739,7 +1740,7 @@ fn turn(samples: &mut [f32], from: f32, to: f32) {
 /// the elapsed clock on the first chunk that goes out, and turns the song
 /// to the volume everyone set (the queue's).
 fn paced_encoder(
-    screen_packets: UnboundedSender<crate::voice::audio::Packet>,
+    sound: Arc<crate::voice::audio::ScreenSound>,
     pcm_rx: &mut tokio::sync::mpsc::Receiver<Pcm>,
     stop: &AtomicBool,
     paused: &AtomicBool,
@@ -1750,13 +1751,6 @@ fn paced_encoder(
 ) {
     const LEAD: Duration = Duration::from_millis(stream::LEAD_CHUNKS * stream::CHUNK_MS);
     const CHUNK: Duration = Duration::from_millis(stream::CHUNK_MS);
-    let mut encoder = match crate::voice::audio::ScreenEncoder::new(screen_packets) {
-        Ok(e) => e,
-        Err(e) => {
-            crate::logln!("música: encoder: {e}");
-            return;
-        }
-    };
     let mut started = false;
     let mut volume = music.queue.volume();
     // `send_at` is when the next chunk should leave. The first `LEAD`
@@ -1797,7 +1791,7 @@ fn paced_encoder(
         turn(&mut chunk.samples, volume, wanted);
         volume = wanted;
         local.push(&chunk.samples);
-        encoder.feed(&chunk.samples, Instant::now());
+        sound.music(&chunk.samples, Instant::now());
     }
 }
 
@@ -1908,7 +1902,13 @@ mod tests {
         std::mem::forget(_out_rx);
         std::mem::forget(_act_sp_rx);
         std::mem::forget(_cmd_rx);
-        music.activate(5, out_tx, act_sp, cmd_tx, audio.clone());
+        music.activate(
+            5,
+            out_tx,
+            Arc::new(crate::voice::audio::ScreenSound::new(act_sp)),
+            cmd_tx,
+            audio.clone(),
+        );
         (music, audio, rt)
     }
 
@@ -1930,7 +1930,7 @@ mod tests {
             }
         });
         paced_encoder(
-            sp_tx,
+            Arc::new(crate::voice::audio::ScreenSound::new(sp_tx)),
             &mut pcm_rx,
             &stop,
             &paused,
@@ -1972,7 +1972,7 @@ mod tests {
         let local_t = local.clone();
         let player = std::thread::spawn(move || {
             paced_encoder(
-                sp_tx,
+                Arc::new(crate::voice::audio::ScreenSound::new(sp_tx)),
                 &mut pcm_rx,
                 &stop_t,
                 &paused_t,
@@ -2030,7 +2030,7 @@ mod tests {
             }
         });
         paced_encoder(
-            sp_tx,
+            Arc::new(crate::voice::audio::ScreenSound::new(sp_tx)),
             &mut pcm_rx,
             &stop,
             &paused,
