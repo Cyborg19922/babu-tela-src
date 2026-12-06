@@ -109,11 +109,44 @@ pub struct Library {
     pub history: VecDeque<Found>,
     #[serde(default)]
     pub profile: Profile,
+    /// What was searched lately, the latest first.
+    #[serde(default)]
+    pub searches: VecDeque<String>,
     #[serde(skip)]
     path: Option<PathBuf>,
 }
 
+/// How many searches the list of recent ones keeps.
+const SEARCHES: usize = 12;
+
 impl Library {
+    /// A search was made: first in the recent ones (once, whatever the
+    /// case of its letters).
+    pub fn searched(&mut self, query: &str) {
+        let q = query.trim();
+        if q.is_empty() {
+            return;
+        }
+        self.searches.retain(|s| !s.eq_ignore_ascii_case(q));
+        self.searches.push_front(q.to_owned());
+        self.searches.truncate(SEARCHES);
+    }
+
+    pub fn forget_search(&mut self, query: &str) {
+        self.searches.retain(|s| s != query);
+    }
+
+    /// The artists followed (those of the profile known to Deezer): id and
+    /// name.
+    pub fn followed(&self) -> Vec<(u64, String)> {
+        self.profile
+            .artists
+            .iter()
+            .filter(|a| a.id > 0)
+            .map(|a| (a.id, a.name.clone()))
+            .collect()
+    }
+
     /// The library in `path`, or an empty one (a file that does not read
     /// is kept aside as `.ruim`, not lost).
     pub fn load(path: &Path) -> Library {
@@ -298,6 +331,25 @@ mod tests {
             id,
             ..Found::default()
         }
+    }
+
+    #[test]
+    fn recent_searches_keep_the_latest_once() {
+        let mut l = Library::default();
+        for q in ["anitta", " Matuê ", "", "ANITTA"] {
+            l.searched(q);
+        }
+        assert_eq!(l.searches, ["ANITTA", "Matuê"]);
+        for i in 0..20 {
+            l.searched(&format!("q{i}"));
+        }
+        assert_eq!(l.searches.len(), SEARCHES);
+        assert_eq!(l.searches[0], "q19");
+        l.forget_search("q19");
+        assert_eq!(l.searches[0], "q18");
+        // An old file, with no searches in it, still reads.
+        let old: Library = serde_json::from_str(r#"{"liked":[]}"#).unwrap();
+        assert!(old.searches.is_empty());
     }
 
     #[test]

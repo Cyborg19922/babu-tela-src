@@ -251,6 +251,334 @@ pub async fn artists(query: &str) -> Result<Vec<Artist>, String> {
     Ok(list(&get(url("search/artist", &[("q", query), ("limit", "5")])?).await?, artist))
 }
 
+/// What the field suggests while one types: artists (for Tab), songs and
+/// albums, all asked at once.
+#[derive(Clone, Debug, Default)]
+pub struct Suggestions {
+    pub artists: Vec<Artist>,
+    pub tracks: Vec<Found>,
+    pub albums: Vec<Album>,
+}
+
+pub async fn suggestions(query: &str) -> Result<Suggestions, String> {
+    let (ar, t, al) = tokio::join!(
+        get(url("search/artist", &[("q", query), ("limit", "4")])?),
+        get(url("search", &[("q", query), ("limit", "4")])?),
+        get(url("search/album", &[("q", query), ("limit", "3")])?),
+    );
+    let artists = ar.map(|v| list(&v, artist));
+    let tracks = t.map(|v| list(&v, track));
+    if let (Err(e), Err(_)) = (&artists, &tracks) {
+        return Err(e.clone());
+    }
+    Ok(Suggestions {
+        artists: artists.unwrap_or_default(),
+        tracks: tracks.unwrap_or_default(),
+        albums: al.map(|v| list(&v, album)).unwrap_or_default(),
+    })
+}
+
+/// A style of music, as Deezer splits them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Genre {
+    pub id: u64,
+    pub name: String,
+    pub picture_url: Option<String>,
+}
+
+/// Every style Deezer has ("Todos", id 0, left out).
+pub async fn genres() -> Result<Vec<Genre>, String> {
+    let v = get(url("genre", &[])?).await?;
+    Ok(list(&v, |g| {
+        let id = g["id"].as_u64()?;
+        let name = text(g, "/name");
+        (id > 0 && !name.is_empty()).then(|| Genre {
+            id,
+            name,
+            picture_url: picture(g, "/picture_medium"),
+        })
+    }))
+}
+
+/// A style's page: what is most played in it now. (Deezer's
+/// `genre/{id}/artists` answers the same list for every style, so the
+/// artists come from the style's chart.)
+#[derive(Clone, Debug, Default)]
+pub struct GenrePage {
+    pub genre: Genre,
+    pub tracks: Vec<Found>,
+    pub artists: Vec<Artist>,
+    pub albums: Vec<Album>,
+    pub playlists: Vec<Playlist>,
+}
+
+pub async fn genre_page(id: u64) -> Result<GenrePage, String> {
+    let (g, chart) = tokio::join!(
+        get(url(&format!("genre/{id}"), &[])?),
+        get(url(&format!("chart/{id}"), &[("limit", "30")])?),
+    );
+    let g = g?;
+    let genre = Genre {
+        id,
+        name: text(&g, "/name"),
+        picture_url: picture(&g, "/picture_medium"),
+    };
+    let chart = chart?;
+    let mut playlists = list(&chart["playlists"], playlist);
+    if playlists.is_empty() && !genre.name.is_empty() {
+        playlists = get(url("search/playlist", &[("q", genre.name.as_str()), ("limit", "12")])?)
+            .await
+            .map(|v| list(&v, playlist))
+            .unwrap_or_default();
+    }
+    Ok(GenrePage {
+        tracks: list(&chart["tracks"], track),
+        artists: list(&chart["artists"], artist),
+        albums: list(&chart["albums"], album),
+        playlists,
+        genre,
+    })
+}
+
+/// A mood of the Flow: its name and the Deezer radios it plays from.
+pub struct Mood {
+    pub key: &'static str,
+    pub radios: &'static [u64],
+}
+
+/// The Flow's moods. Deezer gives no mood to a song; these are its own
+/// radios made for each mood (ids read from `api.deezer.com/radio`).
+pub const MOODS: &[Mood] = &[
+    Mood { key: "animado", radios: &[39041, 37151] },
+    Mood { key: "festa", radios: &[30951, 648, 42062] },
+    Mood { key: "calmo", radios: &[39031, 40822] },
+    Mood { key: "acustico", radios: &[38435, 37645] },
+    Mood { key: "foco", radios: &[38225, 40762] },
+    Mood { key: "triste", radios: &[39051] },
+    Mood { key: "viagem", radios: &[45104, 30931] },
+];
+
+/// The songs of Deezer radios, mixed one of each in turn, without those
+/// whose key is in `skip`.
+pub async fn radios_mix(ids: &[u64], skip: Vec<String>) -> Result<Vec<Found>, String> {
+    let jobs: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let u = url(&format!("radio/{id}/tracks"), &[("limit", "40")]);
+            tokio::spawn(async move { get(u?).await.map(|v| list(&v, track)) })
+        })
+        .collect();
+    let mut lists = Vec::new();
+    let mut failed = None;
+    for j in jobs {
+        match j.await.map_err(|e| e.to_string()).and_then(|x| x) {
+            Ok(l) => lists.push(l),
+            Err(e) => failed = Some(e),
+        }
+    }
+    if lists.iter().all(Vec::is_empty)
+        && let Some(e) = failed
+    {
+        return Err(e);
+    }
+    Ok(round_robin(&lists, skip, 50))
+}
+
+/// One of each list in turn, without repeats nor `skip`, up to `max`.
+fn round_robin(lists: &[Vec<Found>], mut seen: Vec<String>, max: usize) -> Vec<Found> {
+    let mut out = Vec::new();
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    'all: for i in 0..longest {
+        for l in lists {
+            if let Some(t) = l.get(i)
+                && !seen.contains(&t.key())
+            {
+                seen.push(t.key());
+                out.push(t.clone());
+                if out.len() >= max {
+                    break 'all;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What the artists followed put out lately: their newest albums, singles
+/// and EPs (up to a year old), the newest first.
+pub async fn new_releases(artists: Vec<(u64, String)>) -> Result<Vec<Album>, String> {
+    let jobs: Vec<_> = artists
+        .into_iter()
+        .filter(|(id, _)| *id > 0)
+        .take(16)
+        .map(|(id, name)| {
+            let u = url(&format!("artist/{id}/albums"), &[("limit", "8")]);
+            tokio::spawn(async move {
+                let v = get(u?).await?;
+                let mut out = Vec::new();
+                for a in v["data"].as_array().into_iter().flatten() {
+                    if let Some(mut al) = album(a) {
+                        if al.artist.is_empty() {
+                            al.artist = name.clone();
+                            al.artist_id = id;
+                        }
+                        out.push((text(a, "/release_date"), al));
+                    }
+                }
+                Ok::<_, String>(out)
+            })
+        })
+        .collect();
+    let (year, rest) = today();
+    let year_ago = format!("{}{rest}", year - 1);
+    let mut all: Vec<(String, Album)> = Vec::new();
+    for j in jobs {
+        if let Ok(Ok(l)) = j.await {
+            all.extend(l.into_iter().filter(|(d, _)| *d >= year_ago));
+        }
+    }
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen = Vec::new();
+    all.retain(|(_, a)| {
+        let k = (a.artist_id, a.title.to_lowercase());
+        if seen.contains(&k) {
+            false
+        } else {
+            seen.push(k);
+            true
+        }
+    });
+    Ok(all.into_iter().take(18).map(|(_, a)| a).collect())
+}
+
+/// This year, and "-MM-DD" of today (UTC), for comparing with Deezer's
+/// "YYYY-MM-DD".
+fn today() -> (i64, String) {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0) as i64;
+    civil(days)
+}
+
+/// Days since 1970 → (year, "-MM-DD") (Howard Hinnant's algorithm).
+fn civil(days: i64) -> (i64, String) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, format!("-{m:02}-{d:02}"))
+}
+
+/// A song's words, as LRCLIB (lrclib.net, free and open) has them: with
+/// the time of each line when it has that.
+#[derive(Clone, Debug, Default)]
+pub struct Lyrics {
+    /// (second, line), in order. Empty when only the plain words came.
+    pub synced: Vec<(f32, String)>,
+    pub plain: String,
+}
+
+/// The song's words, or None when LRCLIB does not have them.
+pub async fn lyrics(song: &Found) -> Result<Option<Lyrics>, String> {
+    let lrclib = |path: &str, params: &[(&str, &str)]| {
+        reqwest::Url::parse_with_params(&format!("https://lrclib.net/api/{path}"), params)
+            .map_err(|e| e.to_string())
+    };
+    async fn ask(u: reqwest::Url) -> Result<Value, String> {
+        let r = http()
+            .get(u)
+            .header("User-Agent", "BabuTela")
+            .send()
+            .await
+            .map_err(|e| format!("rede: {e}"))?;
+        if r.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Value::Null);
+        }
+        r.error_for_status()
+            .map_err(|e| format!("LRCLIB: {e}"))?
+            .json::<Value>()
+            .await
+            .map_err(|e| format!("resposta do LRCLIB: {e}"))
+    }
+    let title = clean_title(&song.title);
+    let dur = song.duration.to_string();
+    let mut p = vec![("artist_name", song.artist.as_str()), ("track_name", title.as_str())];
+    if !song.album.is_empty() {
+        p.push(("album_name", song.album.as_str()));
+    }
+    if song.duration > 0 {
+        p.push(("duration", dur.as_str()));
+    }
+    let mut v = ask(lrclib("get", &p)?).await?;
+    if v.is_null() {
+        // Not that exact one: the best of a search, synced first, of a
+        // length near the song's.
+        let q = format!("{} {}", song.artist, title);
+        let found = ask(lrclib("search", &[("q", q.as_str())])?).await?;
+        let near = |x: &Value| {
+            song.duration == 0
+                || x["duration"]
+                    .as_f64()
+                    .is_some_and(|d| (d - f64::from(song.duration)).abs() <= 4.0)
+        };
+        let items: Vec<&Value> = found.as_array().into_iter().flatten().filter(|x| near(x)).collect();
+        v = items
+            .iter()
+            .find(|x| x["syncedLyrics"].is_string())
+            .or_else(|| items.first())
+            .map(|x| (*x).clone())
+            .unwrap_or(Value::Null);
+    }
+    if v.is_null() || v["instrumental"].as_bool() == Some(true) {
+        return Ok(None);
+    }
+    let synced = parse_lrc(v["syncedLyrics"].as_str().unwrap_or(""));
+    let plain = v["plainLyrics"].as_str().unwrap_or("").trim().to_owned();
+    Ok((!synced.is_empty() || !plain.is_empty()).then_some(Lyrics { synced, plain }))
+}
+
+/// "Infiel (Ao Vivo)" → "Infiel": what LRCLIB knows the song by.
+fn clean_title(title: &str) -> String {
+    let mut t = title.to_owned();
+    for cut in ["(", "[", " - "] {
+        if let Some(i) = t.find(cut)
+            && i > 0
+        {
+            t.truncate(i);
+        }
+    }
+    t.trim().to_owned()
+}
+
+/// "[01:02.50] words" lines → (62.5, "words").
+fn parse_lrc(lrc: &str) -> Vec<(f32, String)> {
+    let mut out = Vec::new();
+    for line in lrc.lines() {
+        let mut rest = line.trim();
+        let mut times = Vec::new();
+        while let Some(stripped) = rest.strip_prefix('[') {
+            let Some(end) = stripped.find(']') else { break };
+            if let Some((m, s)) = stripped[..end].split_once(':')
+                && let (Ok(m), Ok(s)) = (m.parse::<f32>(), s.parse::<f32>())
+            {
+                times.push(m * 60.0 + s);
+            }
+            rest = stripped[end + 1..].trim_start();
+        }
+        for t in times {
+            out.push((t, rest.trim().to_owned()));
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
 /// Songs like `artist`'s, the artist's own among them: Deezer's radio of
 /// that artist (by id when known, else by name).
 pub async fn radio(artist_id: u64, name: &str) -> Result<Vec<Found>, String> {
@@ -533,6 +861,43 @@ mod tests {
         .unwrap();
         let pl = playlist(&pl).unwrap();
         assert_eq!((pl.by.as_str(), pl.tracks), ("Deezer", 50));
+    }
+
+    #[test]
+    fn reads_timed_lyrics() {
+        let l = parse_lrc("[00:11.99] Isso não é uma disputa\n[01:02.50][02:00.00] Refrão\nsem tempo\n[00:20.00]");
+        assert_eq!(l.len(), 4);
+        assert_eq!(l[0], (11.99, "Isso não é uma disputa".to_owned()));
+        assert_eq!(l[1], (20.0, String::new()));
+        assert_eq!(l[2], (62.5, "Refrão".to_owned()));
+        assert_eq!(l[3].0, 120.0);
+    }
+
+    #[test]
+    fn lyrics_are_asked_by_the_plain_title() {
+        assert_eq!(clean_title("Infiel (Ao Vivo)"), "Infiel");
+        assert_eq!(clean_title("Flash [Remix] - Acústico"), "Flash");
+        assert_eq!(clean_title("(Intro)"), "(Intro)");
+    }
+
+    #[test]
+    fn days_become_dates() {
+        assert_eq!(civil(0), (1970, "-01-01".to_owned()));
+        assert_eq!(civil(20_427), (2025, "-12-05".to_owned()));
+        assert_eq!(civil(19_417), (2023, "-03-01".to_owned()));
+    }
+
+    #[test]
+    fn radios_mix_one_of_each() {
+        let s = |id: u64| Found {
+            id,
+            title: id.to_string(),
+            artist: "a".into(),
+            ..Found::default()
+        };
+        let mixed = round_robin(&[vec![s(1), s(2), s(3)], vec![s(4), s(1)]], vec!["dz:2".into()], 10);
+        let ids: Vec<u64> = mixed.iter().map(|f| f.id).collect();
+        assert_eq!(ids, [1, 4, 3]);
     }
 
     #[test]

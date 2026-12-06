@@ -723,8 +723,38 @@ impl Smoke {
                     "curtidas" => core.music_ui.go(Screen::Liked),
                     "perfil" => core.music_ui.go(Screen::Profile),
                     "emalta" => core.music_ui.go(Screen::Charts),
+                    "buscar" => core.music_ui.go(Screen::Browse),
+                    "genero" => core.music_ui.go(Screen::Genre(id)),
+                    "letra" => core.music_ui.go(Screen::Lyrics),
+                    "artistas" => core.music_ui.go(Screen::Artists),
                     _ => core.music_ui.go(Screen::Home),
                 }
+            }
+            // musica-digitar:<text>: typed in the music window's field (the
+            // suggestions open under it); with nothing, the field takes the
+            // keyboard empty and the recent searches show.
+            ("musica-digitar", text) => {
+                core.music_field = text.to_owned();
+                core.music_focus = true;
+                if text.is_empty() {
+                    core.music_ui.show_recent();
+                } else {
+                    core.music_suggest_open = true;
+                    core.music.suggest(text);
+                }
+            }
+            // musica-flow:<mood>: a Flow tile clicked.
+            ("musica-flow", mood) => {
+                if let Some(m) = crate::music::catalog::MOODS.iter().find(|m| m.key == mood) {
+                    let name = core.me.as_ref().map(|m| m.name().to_owned()).unwrap_or_default();
+                    core.music.start_flow(m, name);
+                }
+            }
+            // musica-arrastar: the last song of the queue held, as a drag
+            // does, so the picture shows the line where it would go.
+            ("musica-arrastar", _) => {
+                let last = core.music.view().items.back().map(|i| i.id.clone());
+                core.music_ui.hold_in_queue(last);
             }
             // musica-youtube:<browser>: "Conectar YouTube" (auto: the first
             // browser that works).

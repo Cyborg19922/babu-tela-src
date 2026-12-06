@@ -154,6 +154,8 @@ pub struct Suggest {
     /// What they were asked for.
     pub query: String,
     pub artists: Vec<catalog::Artist>,
+    pub tracks: Vec<catalog::Found>,
+    pub albums: Vec<catalog::Album>,
     turn: u64,
 }
 
@@ -168,6 +170,14 @@ pub enum Page {
     /// The suggestions from the profile (the number tells the profile's
     /// artists apart: another profile, another page).
     ForYou(u64),
+    /// Every style of music.
+    Genres,
+    Genre(u64),
+    /// The new albums of the artists followed (the number tells the
+    /// followed apart, as in `ForYou`).
+    Releases(u64),
+    /// A song's words: artist, title, album, seconds.
+    Lyrics(String, String, String, u32),
 }
 
 /// What a page brought.
@@ -179,6 +189,17 @@ pub enum Loaded {
     Album(Arc<catalog::AlbumPage>),
     Playlist(Arc<catalog::PlaylistPage>),
     ForYou(Arc<catalog::ForYou>),
+    Genres(Arc<Vec<catalog::Genre>>),
+    Genre(Arc<catalog::GenrePage>),
+    Releases(Arc<Vec<catalog::Album>>),
+    Lyrics(Arc<Option<catalog::Lyrics>>),
+}
+
+impl Page {
+    /// The page of a song's words.
+    pub fn lyrics_of(song: &catalog::Found) -> Page {
+        Page::Lyrics(song.artist.clone(), song.title.clone(), song.album.clone(), song.duration)
+    }
 }
 
 /// A page as the window draws it: coming, failed, or here.
@@ -348,6 +369,8 @@ impl Music {
             s.turn += 1;
             if query.chars().count() < 2 || extractor::classify(&query).is_some() {
                 s.artists.clear();
+                s.tracks.clear();
+                s.albums.clear();
                 return;
             }
             s.turn
@@ -358,16 +381,22 @@ impl Music {
             if this.suggest.lock().unwrap_or_else(PoisonError::into_inner).turn != turn {
                 return; // more was typed meanwhile
             }
-            let found = catalog::artists(&query).await;
+            let found = catalog::suggestions(&query).await;
             let mut s = this.suggest.lock().unwrap_or_else(PoisonError::into_inner);
             if s.turn != turn {
                 return;
             }
             match found {
-                Ok(artists) => s.artists = artists,
+                Ok(f) => {
+                    s.artists = f.artists;
+                    s.tracks = f.tracks;
+                    s.albums = f.albums;
+                }
                 Err(e) => {
                     crate::logln!("música: sugestões: {e}");
                     s.artists.clear();
+                    s.tracks.clear();
+                    s.albums.clear();
                 }
             }
             drop(s);
@@ -886,6 +915,36 @@ impl Music {
         });
     }
 
+    /// The page of the new albums of the artists followed now.
+    pub fn releases_page(&self) -> Page {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.with_library(|l| l.followed()).hash(&mut h);
+        Page::Releases(h.finish())
+    }
+
+    /// The Flow of a mood (`catalog::MOODS`): its radios mixed, without
+    /// what played lately, play now in place of what was coming.
+    pub fn start_flow(self: &Arc<Music>, mood: &'static catalog::Mood, by_name: String) {
+        let this = self.clone();
+        let skip = self.with_library(|l| l.history.iter().take(40).map(|s| s.key()).collect::<Vec<_>>());
+        self.rt.spawn(async move {
+            match catalog::radios_mix(mood.radios, skip).await {
+                Ok(songs) if !songs.is_empty() => {
+                    // Songs like the last one would leave the mood: the
+                    // radio waits until the Flow runs out.
+                    this.set_autoplay(false);
+                    if this.solo() {
+                        this.clear_next();
+                    }
+                    this.play_many(songs, Place::Now, by_name);
+                }
+                Ok(_) => (this.toast)(crate::t!("music.radio_empty").to_owned()),
+                Err(e) => (this.toast)(crate::tf!("music.page_failed", e = e)),
+            }
+        });
+    }
+
     /// A page of the catalog: here, coming (asked the first time), or why
     /// it did not come.
     pub fn page(self: &Arc<Music>, page: &Page) -> PageState {
@@ -896,7 +955,9 @@ impl Music {
             }
             // Searches pile up: they go when there are many.
             if pages.len() > 80 {
-                pages.retain(|p, _| !matches!(p, Page::Search(_) | Page::ForYou(_)));
+                pages.retain(|p, _| {
+                    !matches!(p, Page::Search(_) | Page::ForYou(_) | Page::Releases(_) | Page::Lyrics(..))
+                });
             }
             pages.insert(
                 page.clone(),
@@ -924,6 +985,22 @@ impl Music {
                 }
                 Page::Playlist(id) => {
                     catalog::playlist_page(*id).await.map(|p| Loaded::Playlist(Arc::new(p)))
+                }
+                Page::Genres => catalog::genres().await.map(|g| Loaded::Genres(Arc::new(g))),
+                Page::Genre(id) => catalog::genre_page(*id).await.map(|g| Loaded::Genre(Arc::new(g))),
+                Page::Releases(_) => {
+                    let followed = this.with_library(|l| l.followed());
+                    catalog::new_releases(followed).await.map(|a| Loaded::Releases(Arc::new(a)))
+                }
+                Page::Lyrics(artist, title, album, duration) => {
+                    let song = catalog::Found {
+                        title: title.clone(),
+                        artist: artist.clone(),
+                        album: album.clone(),
+                        duration: *duration,
+                        ..catalog::Found::default()
+                    };
+                    catalog::lyrics(&song).await.map(|l| Loaded::Lyrics(Arc::new(l)))
                 }
             };
             let state = match loaded {
@@ -1128,21 +1205,32 @@ impl Music {
         }
     }
 
-    /// Moves a song of what comes next one place up or down, for everyone.
-    pub fn move_in_queue(self: &Arc<Music>, id: &str, up: bool) {
+    /// Moves a song of what comes next to place `to` (0: the very next),
+    /// for everyone: what a drag in the queue does.
+    pub fn move_in_queue_to(self: &Arc<Music>, id: &str, to: usize) {
         let mut ids = self.queue.next_ids();
         let Some(i) = ids.iter().position(|x| x == id) else {
             return;
         };
-        let to = if up { i.checked_sub(1) } else { Some(i + 1) };
-        let Some(to) = to.filter(|t| *t < ids.len()) else {
-            return;
-        };
-        ids.swap(i, to);
+        let moved = ids.remove(i);
+        ids.insert(to.min(ids.len()), moved);
         if self.queue.set_order(&ids) {
             self.broadcast(queue::order_message(&ids));
             self.ctx.request_repaint();
         }
+    }
+
+    /// Plays a song of what comes next now (the rest stays in the queue, in
+    /// its order, after it).
+    pub fn jump_to(self: &Arc<Music>, id: &str) {
+        let Some(head) = self.queue.now_playing() else {
+            return;
+        };
+        if !self.queue.next_ids().iter().any(|x| x == id) {
+            return;
+        }
+        self.move_in_queue_to(id, 0);
+        self.skip(&head.id);
     }
 
     /// Takes out everything that comes next (the song playing goes on).
