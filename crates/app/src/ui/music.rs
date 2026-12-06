@@ -311,11 +311,16 @@ fn body(ui: &mut Ui, core: &mut Core, rect: Rect, acts: &mut Acts) {
     ui.scope_builder(UiBuilder::new().max_rect(nav_r.shrink2(vec2(10.0, 16.0))), |ui| {
         nav(ui, core, &here, slim, acts);
     });
+    // The widths inside the scroll areas are taken before them, with the
+    // scroll bar's room always kept: taken inside, the bar coming and going
+    // changed them, the square cover with them, so the bar came and went
+    // again, and the side shook up and down.
     ui.scope_builder(UiBuilder::new().max_rect(side_r.shrink(16.0)), |ui| {
+        let width = ui.available_width() - SCROLL_ROOM;
         ScrollArea::vertical()
             .id_salt("music-side")
             .auto_shrink([false, false])
-            .show(ui, |ui| side(ui, core, &view, &here, acts));
+            .show(ui, |ui| side(ui, core, &view, &here, width, acts));
     });
     ui.scope_builder(
         UiBuilder::new().max_rect(Rect::from_min_max(
@@ -332,8 +337,9 @@ fn body(ui: &mut Ui, core: &mut Core, rect: Rect, acts: &mut Acts) {
                 area = area.vertical_scroll_offset(0.0);
             }
             let screen = core.music_ui.current().clone();
+            let width = ui.available_width() - SCROLL_ROOM;
             area.show(ui, |ui| {
-                ui.set_width(ui.available_width() - 14.0);
+                ui.set_width(width);
                 show_screen(ui, core, &screen, &here, acts);
                 ui.add_space(24.0);
             });
@@ -2116,9 +2122,14 @@ fn menu_line(ui: &mut Ui) {
 
 // ---------------------------------------------------------------- the right side
 
+/// The room a scroll bar takes (theme.rs: 8 px, not floating, and its
+/// margin), kept whether it shows or not.
+const SCROLL_ROOM: f32 = 14.0;
+
 /// What plays now, big, with its time bar and buttons; the like and the
 /// radio; the volume(s); and what comes next.
-fn side(ui: &mut Ui, core: &Core, view: &View, here: &Here, acts: &mut Acts) {
+fn side(ui: &mut Ui, core: &Core, view: &View, here: &Here, width: f32, acts: &mut Acts) {
+    ui.set_width(width);
     ui.label(
         egui::RichText::new(t!("music.now_playing"))
             .font(theme::small())
@@ -2128,7 +2139,7 @@ fn side(ui: &mut Ui, core: &Core, view: &View, here: &Here, acts: &mut Acts) {
         widgets::sub(ui, t!("music.solo"));
     }
     ui.add_space(8.0);
-    let width = ui.available_width() - 4.0;
+    let width = width - 4.0;
     let art = ui.allocate_exact_size(Vec2::splat(width), Sense::hover()).0;
     let now = view.items.front();
     match now {
